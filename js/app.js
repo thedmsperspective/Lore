@@ -73,7 +73,17 @@ async function sync(interactive) {
   finally { syncing = false; }
 }
 const withIcons = secs => secs.map(s => ({ ...s, types: (s.types || []).map(t => ((t.icon == null || (t.name === 'Document or Text' && t.icon === '📜')) && M.TYPE_ICONS[t.name] ? { ...t, icon: M.TYPE_ICONS[t.name] } : t)) }));
-const normalize = w => ({ ...M.newWorld(), ...w, sections: w?.sections?.length ? withIcons(w.sections) : M.defaultSections(), entries: (w?.entries || []).map(e => ({ facts: [], ...e })), events: w?.events || [], maps: w?.maps || [], eras: w?.eras || [], calendar: { months: w?.calendar?.months || [] }, settings: { ...(w?.settings || {}) } });
+const normalize = w => tradeFacts({ ...M.newWorld(), ...w, sections: w?.sections?.length ? withIcons(w.sections) : M.defaultSections(), entries: (w?.entries || []).map(e => ({ facts: [], ...e })), events: w?.events || [], maps: w?.maps || [], eras: w?.eras || [], calendar: { months: w?.calendar?.months || [] }, settings: { ...(w?.settings || {}) } });
+// Settlements got Export and Import as standard facts: added once to worlds made before that (taking them out later sticks)
+function tradeFacts(w) {
+  if (w.settings.tradeFacts) return w;
+  for (const s of w.sections) for (const t of s.types || []) {
+    if (!/^settlements?$/i.test(String(t.name || '').trim())) continue;
+    for (const k of ['Export', 'Import']) if (!(t.fields || []).some(f => f.toLowerCase() === k.toLowerCase())) t.fields = [...(t.fields || []), k];
+  }
+  w.settings.tradeFacts = 1;
+  return w;
+}
 
 // Pictures: shrunk on this device, put in a "Lore pictures" folder in the DM's Drive, viewable by anyone with the link
 async function shrink(file, max) {
