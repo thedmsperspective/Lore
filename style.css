@@ -204,3 +204,21 @@ details.grp>summary .addt{margin-left:auto;min-width:36px;min-height:30px;paddin
 #side .kids>a{padding-left:24px}
 #side .kids>details.ent>summary{padding-left:6px}
 #side .sec>a.all{padding-left:18px}
+/* fantasy icons: drawn in their section's color */
+.gi{width:1.3em;height:1.3em;vertical-align:-.3em;fill:currentColor;flex:none;display:inline-block}
+.li .ic .gi{width:24px;height:24px;vertical-align:middle}
+.tile .icon .gi{width:40px;height:40px}
+.sechead h2 .gi{width:34px;height:34px;vertical-align:-.25em}
+details.grp>summary .gi{width:24px;height:24px}
+#side .sec>summary .gi{width:22px;height:22px}
+#side .typ>summary .gi{width:16px;height:16px}
+#side a .gi{width:18px;height:18px}
+.ecard .pic .gi{width:54px;height:54px}
+.etitle .mu .gi{width:20px;height:20px}
+.chip .gi{width:18px;height:18px}
+.icobtn{width:52px;height:44px;padding:0;display:grid;place-items:center;font-size:22px}
+.icobtn .gi{width:30px;height:30px}
+.icgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:6px;max-height:50vh;overflow:auto;margin:10px 0}
+.icon-opt{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 4px;min-height:0;font-size:11px;color:var(--mu);line-height:1.2}
+.icon-opt .gi{width:34px;height:34px}
+.icon-opt.on{border-color:var(--ac);color:var(--ac)}

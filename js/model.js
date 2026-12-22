@@ -8,22 +8,33 @@ export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().to
 const T = (name, fields) => ({ id: uid(), name, fields, icon: TYPE_ICONS[name] || '' });
 // Each starting type's own symbol (the DM can change any of them)
 export const TYPE_ICONS = {
+  'Region or Country': 'gi:castle', Settlement: 'gi:village', 'Landmark or Building': 'gi:greek-temple', Geography: 'gi:mountains', Plane: 'gi:portal',
+  Character: 'gi:hooded-figure', 'People or Species': 'gi:elf-helmet', Culture: 'gi:drama-masks', Language: 'gi:conversation',
+  Deity: 'gi:sun-priest', Religion: 'gi:candle-holder', 'Faction or Organization': 'gi:checked-shield', Military: 'gi:crossed-swords', 'Title or Rank': 'gi:crown',
+  'Item or Artifact': 'gi:crystal-wand', Material: 'gi:ore', 'Document or Text': 'gi:scroll-unfurled', 'Technology or Magic': 'gi:crystal-ball',
+  'Event or Conflict': 'gi:fire-ring', 'Myth or Legend': 'gi:dragon-head', Tradition: 'gi:party-flags', Note: 'gi:quill',
+};
+/** The starting sections' symbols */
+export const SECTION_ICONS = { Places: 'gi:treasure-map', People: 'gi:three-friends', Powers: 'gi:laurel-crown', Things: 'gi:open-treasure-chest', History: 'gi:scroll-quill', Other: 'gi:star-swirl' };
+// What the starting icons used to be (emoji), so worlds made before keep up with the new ones unless the DM chose their own
+export const OLD_TYPE_ICONS = {
   'Region or Country': '🏰', Settlement: '🏘️', 'Landmark or Building': '🏛️', Geography: '⛰️', Plane: '🌀',
   Character: '🧑', 'People or Species': '🧝', Culture: '🎭', Language: '🗣️',
   Deity: '☀️', Religion: '🕯️', 'Faction or Organization': '🛡️', Military: '⚔️', 'Title or Rank': '👑',
   'Item or Artifact': '💎', Material: '🪨', 'Document or Text': '📖', 'Technology or Magic': '🔮',
   'Event or Conflict': '🔥', 'Myth or Legend': '🐉', Tradition: '🎉', Note: '📝',
 };
+export const OLD_SECTION_ICONS = { '🗺️': 'gi:treasure-map', '🗺': 'gi:treasure-map', '👥': 'gi:three-friends', '⚜️': 'gi:laurel-crown', '⚜': 'gi:laurel-crown', '📦': 'gi:open-treasure-chest', '📜': 'gi:scroll-quill', '✨': 'gi:star-swirl' };
 /** The symbol for an entry: its type's, else its section's */
-export const iconOf = (w, e) => { const t = typeOf(w, e.type); return t?.icon || t?.section?.icon || '✨'; };
+export const iconOf = (w, e) => { const t = typeOf(w, e.type); return t?.icon || t?.section?.icon || 'gi:star-swirl'; };
 export function defaultSections() {
   return [
-    { id: uid(), name: 'Places', icon: '🗺️', types: [T('Region or Country', ['Government', 'Ruler', 'Capital', 'Population']), T('Settlement', ['Size', 'Population', 'Ruler', 'Region', 'Export', 'Import']), T('Landmark or Building', ['Location', 'Owner', 'Purpose']), T('Geography', ['Kind', 'Region', 'Climate']), T('Plane', ['Kind', 'How to reach it', 'Ruler'])] },
-    { id: uid(), name: 'People', icon: '👥', types: [T('Character', ['People', 'Role', 'Allegiance', 'Status', 'Location']), T('People or Species', ['Homeland', 'Lifespan', 'Size']), T('Culture', ['Region', 'Language', 'Values']), T('Language', ['Speakers', 'Script', 'Region'])] },
-    { id: uid(), name: 'Powers', icon: '⚜️', types: [T('Deity', ['Domains', 'Symbol', 'Alignment', 'Worshippers']), T('Religion', ['Deities', 'Leader', 'Center of worship']), T('Faction or Organization', ['Leader', 'Base', 'Goals', 'Allies', 'Enemies']), T('Military', ['Commander', 'Size', 'Base']), T('Title or Rank', ['Held by', 'Granted by'])] },
-    { id: uid(), name: 'Things', icon: '📦', types: [T('Item or Artifact', ['Owner', 'Location', 'Made by']), T('Material', ['Found in', 'Uses']), T('Document or Text', ['Author', 'Location']), T('Technology or Magic', ['Discovered by', 'Uses'])] },
-    { id: uid(), name: 'History', icon: '📜', types: [T('Event or Conflict', ['Place', 'Involved', 'Outcome']), T('Myth or Legend', ['Told by', 'Origin']), T('Tradition', ['Practiced by', 'When'])] },
-    { id: uid(), name: 'Other', icon: '✨', types: [T('Note', [])] },
+    { id: uid(), name: 'Places', icon: SECTION_ICONS.Places, types: [T('Region or Country', ['Government', 'Ruler', 'Capital', 'Population']), T('Settlement', ['Size', 'Population', 'Ruler', 'Region', 'Export', 'Import']), T('Landmark or Building', ['Location', 'Owner', 'Purpose']), T('Geography', ['Kind', 'Region', 'Climate']), T('Plane', ['Kind', 'How to reach it', 'Ruler'])] },
+    { id: uid(), name: 'People', icon: SECTION_ICONS.People, types: [T('Character', ['People', 'Role', 'Allegiance', 'Status', 'Location']), T('People or Species', ['Homeland', 'Lifespan', 'Size']), T('Culture', ['Region', 'Language', 'Values']), T('Language', ['Speakers', 'Script', 'Region'])] },
+    { id: uid(), name: 'Powers', icon: SECTION_ICONS.Powers, types: [T('Deity', ['Domains', 'Symbol', 'Alignment', 'Worshippers']), T('Religion', ['Deities', 'Leader', 'Center of worship']), T('Faction or Organization', ['Leader', 'Base', 'Goals', 'Allies', 'Enemies']), T('Military', ['Commander', 'Size', 'Base']), T('Title or Rank', ['Held by', 'Granted by'])] },
+    { id: uid(), name: 'Things', icon: SECTION_ICONS.Things, types: [T('Item or Artifact', ['Owner', 'Location', 'Made by']), T('Material', ['Found in', 'Uses']), T('Document or Text', ['Author', 'Location']), T('Technology or Magic', ['Discovered by', 'Uses'])] },
+    { id: uid(), name: 'History', icon: SECTION_ICONS.History, types: [T('Event or Conflict', ['Place', 'Involved', 'Outcome']), T('Myth or Legend', ['Told by', 'Origin']), T('Tradition', ['Practiced by', 'When'])] },
+    { id: uid(), name: 'Other', icon: SECTION_ICONS.Other, types: [T('Note', [])] },
   ];
 }
 export const newWorld = () => ({ app: 'dmp-lore', v: 1, name: 'My World', sections: defaultSections(), entries: [], events: [], eras: [], calendar: { months: [] }, maps: [], stamp: 0, settings: {} });

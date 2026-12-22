@@ -3,6 +3,7 @@
 // The DM's world is kept on this device and in a private file in their Google Drive (like the other apps). Pictures
 // go in a folder in their Drive, viewable by link, so players just open the app and see them.
 import * as M from './model.js';
+import { GI, CREDIT, addSprite } from './icons.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = M.esc;
@@ -78,7 +79,11 @@ async function sync(interactive) {
   } catch (e) { pill(interactive ? `⚠ ${e.message}` : '● not synced'); if (interactive) toast(e.message); }
   finally { syncing = false; }
 }
-const withIcons = secs => secs.map(s => ({ ...s, types: (s.types || []).map(t => ((t.icon == null || (t.name === 'Document or Text' && t.icon === '📜')) && M.TYPE_ICONS[t.name] ? { ...t, icon: M.TYPE_ICONS[t.name] } : t)) }));
+const noVS = x => String(x || '').replace(/\uFE0F/g, '');
+const OLD_T = Object.fromEntries(Object.entries(M.OLD_TYPE_ICONS).map(([n, e]) => [noVS(e), M.TYPE_ICONS[n]]));
+const OLD_S = Object.fromEntries(Object.entries(M.OLD_SECTION_ICONS).map(([e, v]) => [noVS(e), v]));
+const typeIcon = t => (t.icon == null || t.icon === '' ? M.TYPE_ICONS[t.name] ?? t.icon : t.name === 'Document or Text' && noVS(t.icon) === '📜' ? M.TYPE_ICONS[t.name] : OLD_T[noVS(t.icon)] || t.icon);
+const withIcons = secs => secs.map(s => ({ ...s, icon: OLD_S[noVS(s.icon)] || s.icon, types: (s.types || []).map(t => ({ ...t, icon: typeIcon(t) })) }));
 const normalize = w => tradeFacts({ ...M.newWorld(), ...w, sections: w?.sections?.length ? withIcons(w.sections) : M.defaultSections(), entries: (w?.entries || []).map(e => ({ facts: [], ...e })), events: w?.events || [], maps: w?.maps || [], eras: w?.eras || [], calendar: { months: w?.calendar?.months || [] }, settings: { ...(w?.settings || {}) } });
 // Settlements got Export and Import as standard facts: added once to worlds made before that (taking them out later sticks)
 function tradeFacts(w) {
@@ -135,6 +140,11 @@ document.addEventListener('click', ev => {
   const esc1 = k => { if (k.key === 'Escape') close(); };
   v.onclick = close; document.addEventListener('keydown', esc1); document.body.appendChild(v);
 });
+function icon(v, color) {
+  const x = String(v || ''), n = x.startsWith('gi:') ? x.slice(3) : '', st = color ? ` style="color:${color}"` : '';
+  if (n && GI[n]) return `<svg class="gi"${st} aria-hidden="true"><use href="#gi-${n}"/></svg>`;
+  return x && !n ? `<span class="emo"${st} aria-hidden="true">${esc(x)}</span>` : '';
+}
 const pic = (img, w, cls = '') => (img?.id ? `<img class="${cls}" src="${M.imgUrl(img, w)}" alt="" loading="lazy" onerror="this.onerror=null;this.src='${M.imgUrl2(img)}'">` : '');
 
 /* ---------- the table: players see what's revealed, live ---------- */
@@ -199,6 +209,7 @@ const byTitleSort = (a, b) => nat(a.title, b.title);
 // Each section gets its own color, so Places, People and Powers look different at a glance
 const COLORS = ['#7fb7c9', '#d39a6a', '#c9a86a', '#9fc48a', '#b79bd8', '#d98aa0', '#8ab4d9', '#c9c06a', '#7fc9b0'];
 const secColor = (w, s) => COLORS[Math.max(0, (w.sections || []).findIndex(x => x.id === s?.id)) % COLORS.length];
+const eIcon = (w, e) => icon(M.iconOf(w, e), secColor(w, M.sectionOf(w, e)));
 const hidMark = e => (!reader() && !e.revealed ? ' <span class="lock" title="Hidden from players">🔒</span>' : '');
 const local = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || 'null') ?? d; } catch { return d; } };
 const setLocal = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* it just won't be remembered */ } };
@@ -260,8 +271,8 @@ function missing(w) {
 const unwritten = e => !String(e.body || '').trim();
 
 /* ---------- pieces ---------- */
-const li = (w, e) => `<a class="li" href="#" data-go="${e.id}"><span class="ic">${esc(M.iconOf(w, e))}</span><span class="nm">${esc(e.title || 'Untitled')}</span>${hidMark(e)}<span class="ty">${esc(typeName(w, e.type))}</span><span class="sm">${esc(e.summary || '')}</span></a>`;
-const ecard = (w, e) => `<a class="ecard" href="#" data-go="${e.id}"><span class="pic">${e.img?.id ? pic(e.img, 400) : esc(M.iconOf(w, e))}</span><span class="tx"><b>${esc(e.title)}</b>${hidMark(e)}<span class="mu small">${esc(typeName(w, e.type))}</span><span class="sm">${esc(e.summary || '')}</span></span></a>`;
+const li = (w, e) => `<a class="li" href="#" data-go="${e.id}"><span class="ic">${eIcon(w, e)}</span><span class="nm">${esc(e.title || 'Untitled')}</span>${hidMark(e)}<span class="ty">${esc(typeName(w, e.type))}</span><span class="sm">${esc(e.summary || '')}</span></a>`;
+const ecard = (w, e) => `<a class="ecard" href="#" data-go="${e.id}"><span class="pic">${e.img?.id ? pic(e.img, 400) : eIcon(w, e)}</span><span class="tx"><b>${esc(e.title)}</b>${hidMark(e)}<span class="mu small">${esc(typeName(w, e.type))}</span><span class="sm">${esc(e.summary || '')}</span></span></a>`;
 const listOf = (w, es, mode = 'list') => (mode === 'cards' ? `<div class="cards">${es.map(e => ecard(w, e)).join('')}</div>` : `<div class="list">${es.map(e => li(w, e)).join('')}</div>`);
 const crumbs = parts => `<nav class="crumbs" aria-label="Where you are">${parts.map(([t, a]) => (a ? `<a href="#" ${a}>${esc(t)}</a>` : `<span>${esc(t)}</span>`)).join('<span class="sep">›</span>')}</nav>`;
 
@@ -276,23 +287,23 @@ function renderSide(w) {
   let curRoot = cur; while (curRoot && !isRoot(curRoot)) curRoot = X.parent.get(curRoot.id).p;
   const curSec = cur ? M.sectionOf(w, cur)?.id : ui.view === 'section' ? ui.sec : '';
   const node = e => {
-    const a = `<a href="#" data-go="${e.id}" class="${cur?.id === e.id ? 'on' : ''}">${esc(M.iconOf(w, e))} <span class="t">${esc(e.title)}</span>${!reader() && !e.revealed ? ' 🔒' : ''}</a>`;
+    const a = `<a href="#" data-go="${e.id}" class="${cur?.id === e.id ? 'on' : ''}">${eIcon(w, e)} <span class="t">${esc(e.title)}</span>${!reader() && !e.revealed ? ' 🔒' : ''}</a>`;
     const ks = sideKids(e); if (!ks.length) return a;
     return `<details class="ent" data-k="${e.id}" ${openIds.has(e.id) || open[e.id] ? 'open' : ''}><summary>${a}<span class="n">${ks.length}</span></summary><div class="kids">${ks.map(node).join('')}</div></details>`;
   };
   side.innerHTML = `<div class="sidetop">
-      <a href="#" data-v="home" class="${ui.view === 'home' ? 'on' : ''}">🏠 Home</a><a href="#" data-v="timeline" class="${ui.view === 'timeline' ? 'on' : ''}">🕰 Timeline</a><a href="#" data-v="maps" class="${ui.view === 'maps' || ui.view === 'map' ? 'on' : ''}">🗺 Maps</a>
-      ${reader() ? '' : `<a href="#" data-v="todo" class="${ui.view === 'todo' ? 'on' : ''}">✍️ Still to write</a><button class="pri sm" data-newe="1">+ New entry</button>`}</div>`
+      <a href="#" data-v="home" class="${ui.view === 'home' ? 'on' : ''}">${icon('gi:family-house', 'var(--ac2)')} Home</a><a href="#" data-v="timeline" class="${ui.view === 'timeline' ? 'on' : ''}">${icon('gi:hourglass', 'var(--ac2)')} Timeline</a><a href="#" data-v="maps" class="${ui.view === 'maps' || ui.view === 'map' ? 'on' : ''}">${icon('gi:compass', 'var(--ac2)')} Maps</a>
+      ${reader() ? '' : `<a href="#" data-v="todo" class="${ui.view === 'todo' ? 'on' : ''}">${icon('gi:quill-ink', 'var(--ac2)')} Still to write</a><button class="pri sm" data-newe="1">+ New entry</button>`}</div>`
     + w.sections.map(s => {
       const types = (s.types || []).map(t => ({ t, es: w.entries.filter(e => e.type === t.id) })).filter(x => x.es.length);
       const n = types.reduce((a, x) => a + x.es.length, 0);
       if (!n && reader()) return '';
       const sOpen = open[`s:${s.id}`] ?? (curSec === s.id);
-      return `<details class="sec" data-k="s:${s.id}" style="--sc:${secColor(w, s)}" ${sOpen ? 'open' : ''}><summary>${esc(s.icon || '✨')} ${esc(s.name)}<span class="n">${n}</span></summary>
+      return `<details class="sec" data-k="s:${s.id}" style="--sc:${secColor(w, s)}" ${sOpen ? 'open' : ''}><summary>${icon(s.icon || 'gi:star-swirl', secColor(w, s))} ${esc(s.name)}<span class="n">${n}</span></summary>
         ${types.map(({ t, es }) => {
           const roots = es.filter(isRoot).sort(byTitleSort);
           const tOpen = open[`t:${t.id}`] ?? (curRoot?.type === t.id);
-          return roots.length ? `<details class="typ" data-k="t:${t.id}" ${tOpen ? 'open' : ''}><summary>${esc(t.icon ? `${t.icon} ` : '')}${esc(t.name)}<span class="n">${roots.length}</span></summary>${roots.map(node).join('')}</details>` : '';
+          return roots.length ? `<details class="typ" data-k="t:${t.id}" ${tOpen ? 'open' : ''}><summary>${t.icon ? `${icon(t.icon, secColor(w, s))} ` : ''}${esc(t.name)}<span class="n">${roots.length}</span></summary>${roots.map(node).join('')}</details>` : '';
         }).join('')}
         <a href="#" data-sec="${s.id}" class="all">See all ${esc(s.name)} →</a></details>`;
     }).join('');
@@ -346,16 +357,16 @@ function homeView(app, w) {
   ${ui.preview ? '<p class="note">👁 This is what your players see right now.</p>' : ''}
   <div class="tiles">${w.sections.map(s => { const ids = new Set((s.types || []).map(t => t.id)), es = w.entries.filter(e => ids.has(e.type));
     if (!es.length && reader()) return '';
-    return `<a class="tile sec" href="#" data-sec="${s.id}" style="--sc:${secColor(w, s)}"><span class="icon">${esc(s.icon || '✨')}</span><b>${esc(s.name)}</b><span class="mu small">${es.length} entr${es.length === 1 ? 'y' : 'ies'}</span></a>`; }).join('')}
-    <a class="tile sec" href="#" data-v="timeline" style="--sc:var(--ac2)"><span class="icon">🕰</span><b>Timeline</b><span class="mu small">History in order</span></a>
-    <a class="tile sec" href="#" data-v="maps" style="--sc:var(--ac2)"><span class="icon">🗺</span><b>Maps</b><span class="mu small">${(w.maps || []).length} map${(w.maps || []).length === 1 ? '' : 's'}</span></a></div>
+    return `<a class="tile sec" href="#" data-sec="${s.id}" style="--sc:${secColor(w, s)}"><span class="icon">${icon(s.icon || 'gi:star-swirl', secColor(w, s))}</span><b>${esc(s.name)}</b><span class="mu small">${es.length} entr${es.length === 1 ? 'y' : 'ies'}</span></a>`; }).join('')}
+    <a class="tile sec" href="#" data-v="timeline" style="--sc:var(--ac2)"><span class="icon">${icon('gi:hourglass', 'var(--ac2)')}</span><b>Timeline</b><span class="mu small">History in order</span></a>
+    <a class="tile sec" href="#" data-v="maps" style="--sc:var(--ac2)"><span class="icon">${icon('gi:compass', 'var(--ac2)')}</span><b>Maps</b><span class="mu small">${(w.maps || []).length} map${(w.maps || []).length === 1 ? '' : 's'}</span></a></div>
   ${w.entries.length ? `<div class="cols2">
-    <div class="card"><h3>📌 Pinned</h3>${pinned.length ? listOf(w, pinned) : '<p class="mu small">Tap the 📌 on any entry to keep it here: the ones you use all the time.</p>'}</div>
-    ${reader() ? `<div class="card"><h3>🕒 Recently changed</h3>${listOf(w, recent)}</div>` : `<div class="card"><h3>✍️ Still to write <span class="mu small">${todo.length}</span></h3>
+    <div class="card"><h3>${icon('gi:pin', 'var(--ac2)')} Pinned</h3>${pinned.length ? listOf(w, pinned) : '<p class="mu small">Tap the 📌 on any entry to keep it here: the ones you use all the time.</p>'}</div>
+    ${reader() ? `<div class="card"><h3>${icon('gi:hourglass', 'var(--ac2)')} Recently changed</h3>${listOf(w, recent)}</div>` : `<div class="card"><h3>${icon('gi:quill-ink', 'var(--ac2)')} Still to write <span class="mu small">${todo.length}</span></h3>
       ${todo.length ? `<div class="list">${todo.slice(0, 8).map(x => `<a class="li miss" href="#" data-new="${esc(x.title)}"><span class="ic">✍️</span><span class="nm">${esc(x.title)}</span><span class="ty">mentioned ${x.from.length}×</span></a>`).join('')}</div>${todo.length > 8 ? `<a class="small lk" href="#" data-v="todo">See all ${todo.length} →</a>` : ''}` : '<p class="mu small">Every link has an entry.</p>'}
       ${blank ? `<p class="small" style="margin:8px 0 0"><a class="lk" href="#" data-blank="1">${blank} entr${blank === 1 ? 'y has' : 'ies have'} nothing written yet →</a></p>` : ''}</div>`}
   </div>
-  ${reader() ? '' : `<div class="card"><h3>🕒 Recently changed</h3>${listOf(w, recent)}</div>`}`
+  ${reader() ? '' : `<div class="card"><h3>${icon('gi:hourglass', 'var(--ac2)')} Recently changed</h3>${listOf(w, recent)}</div>`}`
     : `<div class="card"><p class="mu">${reader() ? "Your DM hasn't revealed anything yet." : 'Nothing written yet. Tap “+ New entry” to start your world, or the ⚙ to name it and shape its sections.'}</p></div>`}`;
   bindRows(app);
   const b = app.querySelector('[data-blank]'); if (b) b.onclick = ev => { ev.preventDefault(); Object.assign(ui, { fb: true, ft: '', fs: '' }); go('search', { q: '' }); };
@@ -382,10 +393,10 @@ function sectionView(app, w) {
       inner = `<div class="az">${'#ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').filter(L => L !== '#' || letters.includes('#')).map(L => (letters.includes(L) ? `<a href="#" data-jump="L-${t.id}-${L}">${L}</a>` : `<span>${L}</span>`)).join('')}</div>`
         + letters.map(L => `<div class="letter" id="L-${t.id}-${L}">${L}</div>${listOf(w, es.filter(e => first(e) === L).sort((a, b) => nat(a.title.replace(/^the\s+/i, ''), b.title.replace(/^the\s+/i, ''))))}`).join('');
     } else inner = es.length ? listOf(w, es, mode) : `<p class="mu small" style="padding:0 8px">None yet.${reader() ? '' : ` <a class="lk" href="#" data-newt="${t.id}">Write one</a>`}</p>`;
-    return `<details class="grp" data-fold="${k}" ${fold[k] === false ? '' : 'open'}><summary>${esc(t.icon || '')} ${esc(t.name)} <span class="n">${es.length}</span>${reader() ? '' : `<button class="sm addt" data-newt="${t.id}" title="New ${esc(t.name)}" aria-label="New ${esc(t.name)}">+</button>`}</summary><div class="in">${inner}</div></details>`;
+    return `<details class="grp" data-fold="${k}" ${fold[k] === false ? '' : 'open'}><summary>${icon(t.icon || s.icon, secColor(w, s))} ${esc(t.name)} <span class="n">${es.length}</span>${reader() ? '' : `<button class="sm addt" data-newt="${t.id}" title="New ${esc(t.name)}" aria-label="New ${esc(t.name)}">+</button>`}</summary><div class="in">${inner}</div></details>`;
   }).join('');
   app.innerHTML = `${crumbs([['Home', 'data-v="home"'], [s.name]])}
-    <div class="sechead" style="--sc:${secColor(w, s)}"><h2>${esc(s.icon || '')} ${esc(s.name)}</h2>
+    <div class="sechead" style="--sc:${secColor(w, s)}"><h2>${icon(s.icon, secColor(w, s))} ${esc(s.name)}</h2>
       <div class="seg" role="group" aria-label="Show as"><button data-mode="list" aria-pressed="${mode === 'list'}">☰ List</button><button data-mode="cards" aria-pressed="${mode === 'cards'}">▦ Cards</button></div>
       <button class="sm" data-allfold="1">Fold all</button><button class="sm" data-allfold="0">Open all</button>${reader() ? '' : '<button class="pri sm" data-newe="1">+ New entry</button>'}</div>
     ${body || '<div class="card"><p class="mu">Nothing here yet.</p></div>'}`;
@@ -407,7 +418,7 @@ function entryView(app, w) {
   app.innerHTML = `${crumbs([['Home', 'data-v="home"'], ...(s ? [[s.name, `data-sec="${s.id}"`]] : []), ...anc.map(a => [a.title, `data-go="${a.id}"`]), [e.title]])}
   <article class="card entry" style="border-top:4px solid ${s ? secColor(w, s) : 'var(--bd)'}">
     ${e.img?.id ? `<div class="hero" title="Tap to see it full size">${pic(e.img, 1600)}</div>` : ''}
-    <div class="etitle"><div class="grow"><h2>${esc(e.title)}</h2><span class="mu">${esc(M.iconOf(w, e))} ${esc(t?.name || 'Entry')}${t ? ` · ${esc(t.section.name)}` : ''}</span>${M.hasDate(e.date) ? `<div class="when">🕰 ${esc(M.dateText(w, e.date))}${M.hasDate(e.dateEnd) ? ` – ${esc(M.dateText(w, e.dateEnd))}` : ''}</div>` : ''}</div>
+    <div class="etitle"><div class="grow"><h2>${esc(e.title)}</h2><span class="mu">${eIcon(w, e)} ${esc(t?.name || 'Entry')}${t ? ` · ${esc(t.section.name)}` : ''}</span>${M.hasDate(e.date) ? `<div class="when">🕰 ${esc(M.dateText(w, e.date))}${M.hasDate(e.dateEnd) ? ` – ${esc(M.dateText(w, e.dateEnd))}` : ''}</div>` : ''}</div>
       <button class="pinbtn" id="pinme" aria-pressed="${pinned}" title="${pinned ? 'Unpin it from the home page' : 'Pin it to the home page'}" aria-label="${pinned ? 'Unpin' : 'Pin to the home page'}">📌</button></div>
     ${reader() ? '' : `<div class="row ebtns"><button id="reveal" class="${e.revealed ? 'ok' : ''}" aria-pressed="${!!e.revealed}">${e.revealed ? '👁 Players can see this' : '🔒 Hidden from players'}</button><button id="edit">Edit</button></div>`}
     ${pi || !reader() ? `<div class="partof">Part of: ${pi ? `<a class="lk${!reader() && !pi.p.revealed ? ' hid' : ''}" href="#" data-go="${pi.p.id}">${esc(pi.p.title)}</a>${!reader() && pi.guessed ? ` <span class="guess">(guessed from its ${esc(pi.why)})</span>` : ''}` : '<span class="mu">nothing</span>'}
@@ -418,7 +429,7 @@ function entryView(app, w) {
   </article>
   ${kids.length ? `<div class="card"><h3>In ${esc(e.title)} <span class="mu small">${kids.length}</span></h3>${kidTypes.map(ty => `<p class="mu small" style="margin:6px 0 2px">${esc(typeName(w, ty))}</p>${listOf(w, kids.filter(k => k.type === ty))}`).join('')}</div>` : ''}
   ${onMaps.length ? `<div class="card"><h3>On the map</h3><div class="chips">${onMaps.map(m => `<a class="chip" href="#" data-map="${m.id}" data-pin="${m.pins.find(p => p.entry === e.id).id}">🗺 ${esc(m.title)}</a>`).join('')}</div></div>` : ''}
-  ${backs.length ? `<div class="card"><h3>Mentioned in</h3><div class="chips">${backs.map(x => `<a class="chip${!reader() && !x.revealed ? ' hid' : ''}" href="#" data-go="${x.id}">${esc(M.iconOf(w, x))} ${esc(x.title)}</a>`).join('')}</div></div>` : ''}
+  ${backs.length ? `<div class="card"><h3>Mentioned in</h3><div class="chips">${backs.map(x => `<a class="chip${!reader() && !x.revealed ? ' hid' : ''}" href="#" data-go="${x.id}">${eIcon(w, x)} ${esc(x.title)}</a>`).join('')}</div></div>` : ''}
   ${reader() ? '' : `<div class="card"><button class="bad" id="del">Delete this entry</button></div>`}`;
   bindRows(app);
   $('#pinme').onclick = () => togglePin(e.id);
@@ -444,7 +455,7 @@ function pickParent(e, done) {
     const list = () => {
       const q = $('#ppq', m).value.trim();
       const es = (q ? M.search(W.entries, q) : [...W.entries].sort(byTitleSort)).filter(x => x.id !== e.id && !below.has(x.id)).slice(0, 60);
-      $('#ppl', m).innerHTML = es.map(x => `<a class="li" href="#" data-to="${x.id}"><span class="ic">${esc(M.iconOf(W, x))}</span><span class="nm">${esc(x.title)}</span><span class="ty">${esc(typeName(W, x.type))}</span></a>`).join('') || '<p class="mu">Nothing matches.</p>';
+      $('#ppl', m).innerHTML = es.map(x => `<a class="li" href="#" data-to="${x.id}"><span class="ic">${eIcon(W, x)}</span><span class="nm">${esc(x.title)}</span><span class="ty">${esc(typeName(W, x.type))}</span></a>`).join('') || '<p class="mu">Nothing matches.</p>';
       m.querySelectorAll('#ppl [data-to]').forEach(b => { b.onclick = ev => { ev.preventDefault(); closeModal(); done(b.dataset.to); }; });
     };
     m.querySelectorAll('.row [data-to]').forEach(b => { b.onclick = () => { closeModal(); done(b.dataset.to === 'guess' ? undefined : ''); }; });
@@ -472,7 +483,7 @@ function searchView(app, w) {
 }
 function todoView(app, w) {
   const todo = missing(w);
-  app.innerHTML = `${crumbs([['Home', 'data-v="home"'], ['Still to write']])}<h2>✍️ Still to write</h2>
+  app.innerHTML = `${crumbs([['Home', 'data-v="home"'], ['Still to write']])}<h2>${icon('gi:quill-ink', 'var(--ac2)')} Still to write</h2>
     <p class="mu">Names you've linked to that don't have an entry yet, most mentioned first. Tap one to write it.</p>
     <div class="card"><div class="list">${todo.map(x => `<div class="li miss"><span class="ic">✍️</span><a class="nm lk miss" href="#" data-new="${esc(x.title)}">${esc(x.title)}</a><span class="sm">in ${x.from.slice(0, 4).map(f => `<a class="lk" href="#" data-go="${f.id}">${esc(f.title)}</a>`).join(', ')}${x.from.length > 4 ? ` and ${x.from.length - 4} more` : ''}</span></div>`).join('') || '<p class="mu">Every link has an entry.</p>'}</div></div>`;
   bindRows(app);
@@ -729,13 +740,30 @@ function eventDialog(id) {
   });
 }
 
+// Choose an icon: search the fantasy set by name, or type an emoji
+function pickIcon(cur, color, done) {
+  const names = Object.keys(GI).sort();
+  modal(`<h2>Choose an icon</h2><input id="icq" type="search" placeholder="Search: castle, dragon, sword…" autocomplete="off">
+    <div class="icgrid" id="icg"></div>
+    <label>Or use an emoji</label><div class="row"><input id="ice" style="width:90px" value="${String(cur || '').startsWith('gi:') ? '' : esc(cur || '')}" placeholder="🙂"><button class="sm" id="icu">Use it</button><span class="grow"></span><button class="sm" id="icx">Cancel</button></div>`, m => {
+    const list = () => {
+      const q = $('#icq', m).value.trim().toLowerCase().replace(/\s+/g, '-');
+      const ns = names.filter(n => !q || n.includes(q));
+      $('#icg', m).innerHTML = ns.map(n => `<button class="icon-opt${cur === `gi:${n}` ? ' on' : ''}" data-ic="${n}" title="${esc(n.replace(/-/g, ' '))}" aria-label="${esc(n.replace(/-/g, ' '))}">${icon(`gi:${n}`, color)}<span>${esc(n.replace(/-/g, ' '))}</span></button>`).join('') || '<p class="mu">No icon by that name.</p>';
+      m.querySelectorAll('[data-ic]').forEach(b => { b.onclick = () => { closeModal(); done(`gi:${b.dataset.ic}`); }; });
+    };
+    $('#icq', m).oninput = list; list(); $('#icq', m).focus();
+    $('#icx', m).onclick = closeModal;
+    $('#icu', m).onclick = () => { const v = $('#ice', m).value.trim(); if (!v) return toast('Type an emoji first.'); closeModal(); done(v); };
+  });
+}
 const eraUsed = id => [...W.entries.flatMap(e => [e.date, e.dateEnd]), ...(W.events || []).flatMap(x => [x.date, x.dateEnd])].some(d => d?.era === id);
 function settingsView(app) {
   const used = id => W.entries.filter(e => e.type === id).length;
   app.innerHTML = `<div class="card"><h2>Your world</h2><label>Name</label><input id="wn" value="${esc(W.name)}"></div>
     <div class="card"><h2>Sections and types</h2><p class="mu small">Rename anything, add your own types and the facts each one keeps. Facts are listed with commas between them.</p>
-      ${W.sections.map((s, si) => `<div class="secedit"><div class="row"><input class="icon" data-si="${si}" data-k="icon" value="${esc(s.icon || '')}" aria-label="Icon"><input class="grow" data-si="${si}" data-k="name" value="${esc(s.name)}" aria-label="Section name">${s.types.some(t => used(t.id)) ? '' : `<button class="sm bad" data-delsec="${si}">Remove</button>`}</div>
-        ${s.types.map((t, ti) => `<div class="typeedit"><input class="icon" data-si="${si}" data-ti="${ti}" data-k="ticon" value="${esc(t.icon || '')}" aria-label="Type icon" placeholder="${esc(s.icon || '')}"><input data-si="${si}" data-ti="${ti}" data-k="tname" value="${esc(t.name)}" aria-label="Type name"><input data-si="${si}" data-ti="${ti}" data-k="fields" value="${esc((t.fields || []).join(', '))}" placeholder="Facts, with commas" aria-label="Facts"><span class="mu small" title="Entries of this type">${used(t.id) || ''}</span>${used(t.id) ? '<span></span>' : `<button class="sm" data-deltype="${si}.${ti}" aria-label="Remove type">✕</button>`}</div>`).join('')}
+      ${W.sections.map((s, si) => `<div class="secedit"><div class="row"><button class="icobtn" data-icpick="${si}" aria-label="Change ${esc(s.name)}'s icon" title="Change the icon">${icon(s.icon || 'gi:star-swirl', secColor(W, s))}</button><input class="grow" data-si="${si}" data-k="name" value="${esc(s.name)}" aria-label="Section name">${s.types.some(t => used(t.id)) ? '' : `<button class="sm bad" data-delsec="${si}">Remove</button>`}</div>
+        ${s.types.map((t, ti) => `<div class="typeedit"><button class="icobtn" data-icpick="${si}.${ti}" aria-label="Change ${esc(t.name)}'s icon" title="Change the icon">${icon(t.icon || s.icon || 'gi:star-swirl', secColor(W, s))}</button><input data-si="${si}" data-ti="${ti}" data-k="tname" value="${esc(t.name)}" aria-label="Type name"><input data-si="${si}" data-ti="${ti}" data-k="fields" value="${esc((t.fields || []).join(', '))}" placeholder="Facts, with commas" aria-label="Facts"><span class="mu small" title="Entries of this type">${used(t.id) || ''}</span>${used(t.id) ? '<span></span>' : `<button class="sm" data-deltype="${si}.${ti}" aria-label="Remove type">✕</button>`}</div>`).join('')}
         <button class="sm" data-addtype="${si}">+ Add a type</button></div>`).join('')}
       <button id="addsec">+ Add a section</button></div>
     <div class="card"><h2>Timeline</h2><p class="mu small">Name your world's eras, oldest first. Years count up within an era, unless you tick "counts down" (like years before a great event).</p>
@@ -746,6 +774,7 @@ function settingsView(app) {
       <h3>Months</h3><p class="mu small">For exact dates. One per line: the name, then the number of days.</p>
       <textarea id="months" rows="5" data-plain placeholder="First Month, 30">${esc((W.calendar?.months || []).map(m => `${m.name}, ${m.length}`).join('\n'))}</textarea>
       <div class="row"><button class="sm" id="snCal">Use my Session Notes calendar</button></div></div>
+    <div class="card"><h2>Icons</h2><p class="mu small">Tap any icon above to choose another: there are ${Object.keys(GI).length} fantasy icons, or use your own emoji.</p><p class="mu small">${esc(CREDIT)} <a class="lk" href="https://game-icons.net" target="_blank" rel="noopener">game-icons.net</a></p></div>
     <div class="card"><h2>Google Drive</h2><div class="row"><button id="syncNow" class="pri">Sync now</button><span class="mu">${esc(syncMsg)}</span></div>
       <p class="mu small">Your world is kept privately in your Google Drive. Pictures go in a "Lore pictures" folder there, viewable by link, so your players see them without any extra steps.</p></div>
     <div class="card"><h2>Backup</h2><div class="row"><button id="exp">Save a backup file</button><label class="filebtn">Load a backup<input type="file" id="imp" accept=".json" hidden></label></div></div>`;
@@ -759,10 +788,14 @@ function settingsView(app) {
       save();
     };
   });
+  app.querySelectorAll('[data-icpick]').forEach(b => { b.onclick = () => {
+    const [si, ti] = b.dataset.icpick.split('.'), sec = W.sections[si], t = ti == null ? null : sec.types[ti];
+    pickIcon(t ? t.icon || sec.icon : sec.icon, secColor(W, sec), v => { if (t) t.icon = v; else sec.icon = v; save(); render(); });
+  }; });
   app.querySelectorAll('[data-addtype]').forEach(b => { b.onclick = () => { const n = prompt('Name of the new type'); if (!n?.trim()) return; W.sections[b.dataset.addtype].types.push({ id: M.uid(), name: n.trim(), fields: [] }); save(); render(); }; });
   app.querySelectorAll('[data-deltype]').forEach(b => { b.onclick = () => { const [si, ti] = b.dataset.deltype.split('.').map(Number); W.sections[si].types.splice(ti, 1); save(); render(); }; });
   app.querySelectorAll('[data-delsec]').forEach(b => { b.onclick = () => { if (!confirm('Remove this section and its types?')) return; W.sections.splice(Number(b.dataset.delsec), 1); save(); render(); }; });
-  $('#addsec').onclick = () => { const n = prompt('Name of the new section'); if (!n?.trim()) return; W.sections.push({ id: M.uid(), name: n.trim(), icon: '✨', types: [{ id: M.uid(), name: n.trim(), fields: [] }] }); save(); render(); };
+  $('#addsec').onclick = () => { const n = prompt('Name of the new section'); if (!n?.trim()) return; W.sections.push({ id: M.uid(), name: n.trim(), icon: 'gi:star-swirl', types: [{ id: M.uid(), name: n.trim(), fields: [] }] }); save(); render(); };
   $('#syncNow').onclick = () => sync(true).then(render);
   app.querySelectorAll('[data-era]').forEach(i => { i.onchange = () => { const x = W.eras[i.dataset.era]; if (i.dataset.k === 'down') x.down = i.checked || undefined; else x[i.dataset.k] = i.value.trim(); save(); }; });
   app.querySelectorAll('[data-eramove]').forEach(b => { b.onclick = () => { const i = Number(b.dataset.eramove); [W.eras[i - 1], W.eras[i]] = [W.eras[i], W.eras[i - 1]]; save(); render(); }; });
@@ -811,6 +844,7 @@ function adoptPreview() {
 $('#settingsBtn').onclick = () => { ui.preview = false; go('settings'); };
 $('#previewBtn').onclick = () => { ui.preview = !ui.preview; if (ui.view === 'entry' && ui.preview && !W.entries.find(e => e.id === ui.id)?.revealed) ui.view = 'home'; render(); };
 (async () => {
+  addSprite();
   const st = await idbGet('world');
   if (st) W = normalize(st);
   await coreReady;
