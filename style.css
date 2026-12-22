@@ -37,7 +37,9 @@ main{padding:14px 18px 60px;max-width:1100px;width:100%;margin:0 auto;min-width:
 .thumb.ph{display:grid;place-items:center;font-size:24px}
 .thumb.big{width:120px;height:90px}
 .entry .hero{text-align:center;margin-bottom:10px}.entry .hero img{display:inline-block;max-width:100%;max-height:300px;width:auto;height:auto;object-fit:contain;border-radius:10px;cursor:zoom-in}
-.picview{position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.88);display:grid;place-items:center;padding:16px;cursor:zoom-out}.picview img{max-width:100%;max-height:100%;object-fit:contain;border-radius:8px}
+.picview{position:fixed;top:0;left:0;right:0;bottom:0;z-index:100;background:rgba(0,0,0,.88);display:flex;align-items:center;justify-content:center;cursor:zoom-out}
+/* the whole picture always fits the screen (sizes from the screen itself, so it can't spill past the edges) */
+.picview img{display:block;max-width:calc(100vw - 32px);max-height:calc(100vh - 32px);width:auto;height:auto;object-fit:contain;border-radius:8px}
 .entry .lead{font:italic 18px/1.5 Georgia,serif;color:#d8d2c4;margin:10px 0}
 .facts{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px;margin:12px 0}
 .facts>div{background:var(--p2);border-radius:8px;padding:6px 10px}
