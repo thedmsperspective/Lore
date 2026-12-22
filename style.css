@@ -196,3 +196,11 @@ details.grp>.in{padding:0 8px 8px}
 @media (prefers-reduced-motion:reduce){#side{transition:none}}
 details.grp>summary .addt{margin-left:auto;min-width:36px;min-height:30px;padding:0 10px;font:600 18px/1 system-ui,sans-serif}
 .fmove .fx{display:inline-block;width:34px}
+/* sidebar: each level steps in, section › type › entry › what's inside it */
+#side .typ>summary{padding-left:18px}
+#side .typ>a{padding-left:44px}
+#side .typ>details.ent>summary{padding-left:26px}
+#side .kids{margin-left:50px;padding-left:2px}
+#side .kids>a{padding-left:24px}
+#side .kids>details.ent>summary{padding-left:6px}
+#side .sec>a.all{padding-left:18px}
