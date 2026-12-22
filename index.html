@@ -7,20 +7,24 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg">
 <meta name="theme-color" content="#16171c">
-<link rel="stylesheet" href="style.css?v=7">
+<link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
 <header id="top">
+  <button id="menu" class="sm icon" aria-label="Show the list of everything" aria-expanded="false">☰</button>
   <button id="back" class="sm" hidden aria-label="Back">←</button>
-  <h1 id="title">Lore</h1>
-  <span id="crumb" class="mu"></span>
-  <span class="grow"></span>
+  <a id="title" class="brand" href="#">Lore <span id="crumb" class="mu"></span></a>
+  <div class="searchbox"><input id="q" type="search" placeholder="Search everything…" autocomplete="off" aria-label="Search everything"></div>
   <span id="syncpill" class="mu"></span>
   <button id="previewBtn" class="sm" hidden aria-pressed="false" title="See what your players see">👁 Player view</button>
   <button id="settingsBtn" class="sm" aria-label="Settings">⚙</button>
 </header>
-<main id="app"></main>
+<div id="shell">
+  <nav id="side" aria-label="Everything in your world"></nav>
+  <main id="app"></main>
+</div>
+<div id="scrim" hidden></div>
 <div id="modal" hidden></div>
-<script type="module" src="js/app.js?v=9"></script>
+<script type="module" src="js/app.js?v=10"></script>
 </body>
 </html>

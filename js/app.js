@@ -22,7 +22,7 @@ const idbPut = (k, v) => idb().then(db => new Promise(res => { const t = db.tran
 
 let W = M.newWorld();      // the DM's world
 let P = null;              // what a player has been shown: { meta: { name, sections }, e: { id: entry } }
-const ui = { view: 'home', sec: '', type: '', id: '', q: '', preview: false };
+const ui = { view: 'home', sec: '', id: '', q: '', preview: false, ft: '', fs: '', fb: false };
 
 async function save() {
   W.stamp = Date.now();
@@ -39,10 +39,16 @@ const fromPub = (meta, e, ev, mp) => ({ name: meta?.name || 'Lore', sections: Ob
   maps: Object.values(mp || {}).map(m => ({ ...m, pins: Object.values(m.pins || {}).map(p => ({ ...p, revealed: true })), revealed: true })) });
 const pubMaps = () => { const ve = id => W.entries.some(e => e.id === id && e.revealed), vm = id => (W.maps || []).some(m => m.id === id && m.revealed);
   return Object.fromEntries((W.maps || []).filter(m => m.revealed && m.img?.id).map(m => [m.id, M.playerMap(m, ve, vm)])); };
+// A revealed entry for players, with what it's part of only when that's revealed too ('' keeps a hidden one from being guessed)
+function pubEntry(e) {
+  const c = M.playerCopy(e);
+  if (e.parent != null) c.parent = W.entries.some(x => x.id === e.parent && x.revealed) ? e.parent : '';
+  return c;
+}
 const pubMeta = () => ({ name: W.name, sections: M.playerSections(W), eras: (W.eras || []).map(x => ({ id: x.id, name: x.name, abbr: x.abbr || '', ...(x.down ? { down: true } : {}) })), months: (W.calendar?.months || []).map(m => ({ name: m.name, length: m.length })) });
 function view() {
   if (isPlayer()) return fromPub(P?.meta, P?.e, P?.ev, P?.maps);
-  if (ui.preview) return fromPub(pubMeta(), Object.fromEntries(W.entries.filter(e => e.revealed).map(e => [e.id, M.playerCopy(e)])), Object.fromEntries((W.events || []).filter(x => x.revealed).map(x => [x.id, M.playerEvent(x)])), pubMaps());
+  if (ui.preview) return fromPub(pubMeta(), Object.fromEntries(W.entries.filter(e => e.revealed).map(e => [e.id, pubEntry(e)])), Object.fromEntries((W.events || []).filter(x => x.revealed).map(x => [x.id, M.playerEvent(x)])), pubMaps());
   return W;
 }
 
@@ -139,7 +145,7 @@ async function publish() {
   try {
     const T = await core.tables(), tid = core.currentTable().id, t = await tablePass();
     const meta = pubMeta();
-    const next = Object.fromEntries(W.entries.filter(e => e.revealed).map(e => [e.id, M.playerCopy(e)]));
+    const next = Object.fromEntries(W.entries.filter(e => e.revealed).map(e => [e.id, pubEntry(e)]));
     const nextEv = Object.fromEntries((W.events || []).filter(x => x.revealed).map(x => [x.id, M.playerEvent(x)]));
     const nextMp = pubMaps();
     if (!published) { await T.setLore(t, tid, { meta, e: next, ev: nextEv, maps: nextMp }); }
@@ -170,6 +176,7 @@ async function startPlayer() {
 function modal(html, mount) { const m = $('#modal'); m.innerHTML = `<div class="box">${html}</div>`; m.hidden = false; m.onclick = e => { if (e.target === m) closeModal(); }; mount?.(m); }
 const closeModal = () => { $('#modal').hidden = true; $('#modal').innerHTML = ''; };
 let toastT; function toast(t) { let el = $('#toast'); if (!el) { el = document.createElement('div'); el.id = 'toast'; document.body.append(el); } el.textContent = t; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { el.hidden = true; }, 3800); }
+const closeDrawer = () => { document.body.classList.remove('drawer'); $('#scrim').hidden = true; $('#menu').setAttribute('aria-expanded', 'false'); };
 const go = (v, a = {}) => { Object.assign(ui, { view: v }, a); render(); window.scrollTo(0, 0); };
 const entry = id => view().entries.find(e => e.id === id);
 const typeName = (w, id) => M.typeOf(w, id)?.name || 'Entry';
@@ -183,20 +190,142 @@ function linker(w) {
   };
 }
 
+/* ---------- finding your way: Part of, the sidebar, pins and folds ---------- */
+// "Part of": a town sits in its region, a layer in its plane, a temple in its city. An entry's parent is set in the editor
+// (e.parent: an entry's id, or '' for "not part of anything"); until it is, it's guessed from a fact like a town's Region.
+const PLACE_FACTS = /^(region|location|place|homeland|base|found in|plane|realm|part of|located in|home)$/i;
+const nat = (a, b) => String(a || '').localeCompare(String(b || ''), undefined, { numeric: true, sensitivity: 'base' }); // "NPC 2" before "NPC 10"
+const byTitleSort = (a, b) => nat(a.title, b.title);
+// Each section gets its own color, so Places, People and Powers look different at a glance
+const COLORS = ['#7fb7c9', '#d39a6a', '#c9a86a', '#9fc48a', '#b79bd8', '#d98aa0', '#8ab4d9', '#c9c06a', '#7fc9b0'];
+const secColor = (w, s) => COLORS[Math.max(0, (w.sections || []).findIndex(x => x.id === s?.id)) % COLORS.length];
+const hidMark = e => (!reader() && !e.revealed ? ' <span class="lock" title="Hidden from players">🔒</span>' : '');
+const local = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || 'null') ?? d; } catch { return d; } };
+const setLocal = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* it just won't be remembered */ } };
+
+/** Who sits inside what, for the world on screen */
+function indexWorld(w) {
+  const byId = new Map(w.entries.map(e => [e.id, e])), byTitle = new Map(w.entries.map(e => [String(e.title || '').toLowerCase(), e]));
+  const guess = e => {
+    for (const f of e.facts || []) {
+      if (!PLACE_FACTS.test(String(f.k || '').trim())) continue;
+      const v = String(f.v || '');
+      for (const t of M.linksIn(v)) { const p = byTitle.get(t); if (p && p.id !== e.id) return { p, why: f.k }; }
+      const p = byTitle.get(v.trim().toLowerCase()); if (p && p.id !== e.id) return { p, why: f.k };
+    }
+    return null;
+  };
+  const parent = new Map();
+  for (const e of w.entries) {
+    if (e.parent != null) { const p = byId.get(e.parent); if (p && p.id !== e.id) parent.set(e.id, { p }); continue; }
+    const g = guess(e); if (g) parent.set(e.id, { ...g, guessed: true });
+  }
+  // a loop (A in B, B in A) is broken where it closes
+  for (const e of w.entries) {
+    const seen = new Set([e.id]); let cur = e;
+    for (;;) { const nx = parent.get(cur.id)?.p; if (!nx) break; if (seen.has(nx.id)) { parent.delete(cur.id); break; } seen.add(nx.id); cur = nx; }
+  }
+  const kids = new Map();
+  for (const [id, { p }] of parent) { if (!kids.has(p.id)) kids.set(p.id, []); kids.get(p.id).push(byId.get(id)); }
+  for (const l of kids.values()) l.sort((a, b) => nat(typeName(w, a.type), typeName(w, b.type)) || byTitleSort(a, b));
+  const ancestors = e => { const out = []; for (let p = parent.get(e.id)?.p; p; p = parent.get(p.id)?.p) out.unshift(p); return out; };
+  const below = e => { const out = new Set(), walk = x => { for (const k of kids.get(x.id) || []) if (!out.has(k.id)) { out.add(k.id); walk(k); } }; walk(e); return out; };
+  return { byId, byTitle, parent, kids, ancestors, below, guess };
+}
+let IX = indexWorld(W);
+
+// Pins: the DM's go with their world (on every device); a player's stay on their device
+const pins = () => (isPlayer() ? local('lore-pins', []) : (W.settings.pins || []));
+function togglePin(id) {
+  const has = pins().includes(id), next = has ? pins().filter(x => x !== id) : [id, ...pins()];
+  if (isPlayer()) setLocal('lore-pins', next); else { W.settings.pins = next; save(); }
+  render();
+}
+// Titles linked to that have no entry yet: the DM's to-do list for building the world
+function missing(w) {
+  const m = new Map();
+  for (const e of w.entries) {
+    const texts = [e.body, ...(e.facts || []).map(f => f.v)];
+    for (const t of new Set(texts.flatMap(x => M.linksIn(x)))) {
+      if (IX.byTitle.has(t)) continue;
+      if (!m.has(t)) {
+        const raw = texts.join('\n').match(new RegExp(`\\[\\[\\s*(${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})\\s*(\\||\\]\\])`, 'i'));
+        m.set(t, { title: raw ? raw[1] : t, from: [] });
+      }
+      m.get(t).from.push(e);
+    }
+  }
+  return [...m.values()].sort((a, b) => b.from.length - a.from.length || nat(a.title, b.title));
+}
+const unwritten = e => !String(e.body || '').trim();
+
+/* ---------- pieces ---------- */
+const li = (w, e) => `<a class="li" href="#" data-go="${e.id}"><span class="ic">${esc(M.iconOf(w, e))}</span><span class="nm">${esc(e.title || 'Untitled')}</span>${hidMark(e)}<span class="ty">${esc(typeName(w, e.type))}</span><span class="sm">${esc(e.summary || '')}</span></a>`;
+const ecard = (w, e) => `<a class="ecard" href="#" data-go="${e.id}"><span class="pic">${e.img?.id ? pic(e.img, 400) : esc(M.iconOf(w, e))}</span><span class="tx"><b>${esc(e.title)}</b>${hidMark(e)}<span class="mu small">${esc(typeName(w, e.type))}</span><span class="sm">${esc(e.summary || '')}</span></span></a>`;
+const listOf = (w, es, mode = 'list') => (mode === 'cards' ? `<div class="cards">${es.map(e => ecard(w, e)).join('')}</div>` : `<div class="list">${es.map(e => li(w, e)).join('')}</div>`);
+const crumbs = parts => `<nav class="crumbs" aria-label="Where you are">${parts.map(([t, a]) => (a ? `<a href="#" ${a}>${esc(t)}</a>` : `<span>${esc(t)}</span>`)).join('<span class="sep">›</span>')}</nav>`;
+
+/* ---------- the sidebar: sections → types → entries, nested by Part of ---------- */
+function renderSide(w) {
+  const side = $('#side'), X = IX, open = local('lore-side', {});
+  const sameSec = (a, b) => M.sectionOf(w, a)?.id === M.sectionOf(w, b)?.id;
+  const isRoot = e => { const p = X.parent.get(e.id)?.p; return !p || !sameSec(e, p); };
+  const sideKids = e => (X.kids.get(e.id) || []).filter(k => sameSec(k, e));
+  const cur = ui.view === 'entry' || ui.view === 'edit' ? X.byId.get(ui.id) : null;
+  const openIds = new Set(cur ? X.ancestors(cur).map(a => a.id) : []);
+  let curRoot = cur; while (curRoot && !isRoot(curRoot)) curRoot = X.parent.get(curRoot.id).p;
+  const curSec = cur ? M.sectionOf(w, cur)?.id : ui.view === 'section' ? ui.sec : '';
+  const node = e => {
+    const a = `<a href="#" data-go="${e.id}" class="${cur?.id === e.id ? 'on' : ''}">${esc(M.iconOf(w, e))} <span class="t">${esc(e.title)}</span>${!reader() && !e.revealed ? ' 🔒' : ''}</a>`;
+    const ks = sideKids(e); if (!ks.length) return a;
+    return `<details class="ent" data-k="${e.id}" ${openIds.has(e.id) || open[e.id] ? 'open' : ''}><summary>${a}<span class="n">${ks.length}</span></summary><div class="kids">${ks.map(node).join('')}</div></details>`;
+  };
+  side.innerHTML = `<div class="sidetop">
+      <a href="#" data-v="home" class="${ui.view === 'home' ? 'on' : ''}">🏠 Home</a><a href="#" data-v="timeline" class="${ui.view === 'timeline' ? 'on' : ''}">🕰 Timeline</a><a href="#" data-v="maps" class="${ui.view === 'maps' || ui.view === 'map' ? 'on' : ''}">🗺 Maps</a>
+      ${reader() ? '' : `<a href="#" data-v="todo" class="${ui.view === 'todo' ? 'on' : ''}">✍️ Still to write</a><button class="pri sm" data-newe="1">+ New entry</button>`}</div>`
+    + w.sections.map(s => {
+      const types = (s.types || []).map(t => ({ t, es: w.entries.filter(e => e.type === t.id) })).filter(x => x.es.length);
+      const n = types.reduce((a, x) => a + x.es.length, 0);
+      if (!n && reader()) return '';
+      const sOpen = open[`s:${s.id}`] ?? (curSec === s.id);
+      return `<details class="sec" data-k="s:${s.id}" style="--sc:${secColor(w, s)}" ${sOpen ? 'open' : ''}><summary>${esc(s.icon || '✨')} ${esc(s.name)}<span class="n">${n}</span></summary>
+        ${types.map(({ t, es }) => {
+          const roots = es.filter(isRoot).sort(byTitleSort);
+          const tOpen = open[`t:${t.id}`] ?? (curRoot?.type === t.id);
+          return roots.length ? `<details class="typ" data-k="t:${t.id}" ${tOpen ? 'open' : ''}><summary>${esc(t.icon ? `${t.icon} ` : '')}${esc(t.name)}<span class="n">${roots.length}</span></summary>${roots.map(node).join('')}</details>` : '';
+        }).join('')}
+        <a href="#" data-sec="${s.id}" class="all">See all ${esc(s.name)} →</a></details>`;
+    }).join('');
+  side.querySelectorAll('details[data-k]').forEach(d => d.addEventListener('toggle', () => { const o = local('lore-side', {}); o[d.dataset.k] = d.open; setLocal('lore-side', o); }));
+  bindRows(side);
+  // keep the open entry in sight in a long list
+  side.querySelector('a.on')?.scrollIntoView?.({ block: 'nearest' });
+}
+
 /* ---------- screens ---------- */
 function render() {
   const app = $('#app');
+  IX = indexWorld(view());
   $('#back').hidden = ui.view === 'home';
   $('#settingsBtn').hidden = isPlayer();
-  $('#previewBtn').hidden = isPlayer() || !['home', 'section', 'entry', 'timeline', 'maps', 'map'].includes(ui.view);
+  $('#previewBtn').hidden = isPlayer() || !['home', 'section', 'entry', 'timeline', 'maps', 'map', 'search'].includes(ui.view);
   $('#previewBtn').setAttribute('aria-pressed', String(ui.preview));
   document.body.classList.toggle('preview', ui.preview);
+  closeDrawer();
+  if (ui.view !== 'search' && document.activeElement !== $('#q')) { ui.q = ''; $('#q').value = ''; }
   if (isPlayer()) {
-    if (!P || P.none || P.loading) { app.innerHTML = `<div class="card"><p>${esc(P?.none || 'Opening your world…')}</p>${P?.none ? '<p><a href="/index.html" style="color:inherit">Open the launcher</a></p>' : ''}</div>`; return; }
+    if (!P || P.none || P.loading) { $('#side').innerHTML = ''; app.innerHTML = `<div class="card"><p>${esc(P?.none || 'Opening your world…')}</p>${P?.none ? '<p><a href="/index.html" style="color:inherit">Open the launcher</a></p>' : ''}</div>`; return; }
   }
   const w = view();
   $('#crumb').textContent = w.name || '';
+  const r = screen(app, w);
+  renderSide(w);
+  return r;
+}
+function screen(app, w) {
   if (ui.view === 'section') return sectionView(app, w);
+  if (ui.view === 'search') return searchView(app, w);
+  if (ui.view === 'todo' && !reader()) return todoView(app, w);
   if (ui.view === 'timeline') return timelineView(app, w);
   if (ui.view === 'maps') return mapsView(app, w);
   if (ui.view === 'map' && (w.maps || []).some(m => m.id === ui.map)) return mapView(app, w);
@@ -206,71 +335,147 @@ function render() {
   ui.view = 'home'; homeView(app, w);
 }
 
-function row(w, e) {
-  return `<button class="erow" data-go="${e.id}">${e.img?.id ? pic(e.img, 160, 'thumb') : `<span class="thumb ph">${esc(M.iconOf(w, e))}</span>`}
-    <span class="et"><b>${esc(e.title || 'Untitled')}</b><span class="mu small">${esc(typeName(w, e.type))}${!reader() && !e.revealed ? ' · <span class="tag hid">Hidden from players</span>' : ''}</span>
-    ${e.summary ? `<span class="small sum">${esc(e.summary)}</span>` : ''}</span></button>`;
-}
 function homeView(app, w) {
-  const list = ui.q ? M.search(w.entries, ui.q) : null;
-  const recent = [...w.entries].sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 8);
+  const pinned = pins().map(id => IX.byId.get(id)).filter(Boolean);
+  const recent = [...w.entries].sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 6);
+  const todo = reader() ? [] : missing(w), blank = reader() ? 0 : w.entries.filter(unwritten).length;
+  const hidden = w.entries.filter(e => !e.revealed).length;
   app.innerHTML = `
-  <div class="card"><div class="row"><h2 class="grow">${esc(w.name || 'Lore')}</h2><button id="tl">🕰 Timeline</button><button id="mp">🗺 Maps</button>${reader() ? '' : '<button class="pri" id="newE">+ New entry</button>'}</div>
-    ${ui.preview ? '<p class="note">👁 This is what your players see right now.</p>' : ''}
-    <input id="q" type="search" placeholder="Search ${esc(w.name || 'the lore')}" value="${esc(ui.q)}" autocomplete="off"></div>
-  ${list ? `<div class="card"><h3 style="margin-top:0">${list.length} found</h3><div class="elist">${list.map(e => row(w, e)).join('') || '<p class="mu">Nothing matches.</p>'}</div></div>` : `
-  <div class="grid">${w.sections.map(s => { const ids = new Set((s.types || []).map(t => t.id)), es = w.entries.filter(e => ids.has(e.type)); const hid = es.filter(e => !e.revealed).length;
-    return `<button class="tile sec" data-sec="${s.id}"><span class="icon">${esc(s.icon || '✨')}</span><b>${esc(s.name)}</b><span class="mu">${es.length} entr${es.length === 1 ? 'y' : 'ies'}${!reader() && hid ? ` · ${hid} hidden` : ''}</span></button>`; }).join('')}</div>
-  ${recent.length ? `<div class="card"><h3 style="margin-top:0">Recently changed</h3><div class="elist">${recent.map(e => row(w, e)).join('')}</div></div>`
-    : `<div class="card"><p class="mu">${reader() ? "Your DM hasn't revealed anything yet." : 'Nothing written yet. Tap “+ New entry” to start your world, or the ⚙ to name it and shape its sections.'}</p></div>`}`}`;
-  const q = $('#q'); q.oninput = () => { ui.q = q.value; const p = q.selectionStart; homeView(app, w); const n = $('#q'); n.focus(); n.setSelectionRange(p, p); };
+  <div class="homehead"><h2 class="grow">${esc(w.name || 'Lore')}</h2>${reader() ? '' : '<button class="pri" data-newe="1">+ New entry</button>'}</div>
+  <p class="mu" style="margin:0 0 12px">${w.entries.length} entr${w.entries.length === 1 ? 'y' : 'ies'}${!reader() && hidden ? ` · ${hidden} hidden from players` : ''}</p>
+  ${ui.preview ? '<p class="note">👁 This is what your players see right now.</p>' : ''}
+  <div class="tiles">${w.sections.map(s => { const ids = new Set((s.types || []).map(t => t.id)), es = w.entries.filter(e => ids.has(e.type));
+    if (!es.length && reader()) return '';
+    return `<a class="tile sec" href="#" data-sec="${s.id}" style="--sc:${secColor(w, s)}"><span class="icon">${esc(s.icon || '✨')}</span><b>${esc(s.name)}</b><span class="mu small">${es.length} entr${es.length === 1 ? 'y' : 'ies'}</span></a>`; }).join('')}
+    <a class="tile sec" href="#" data-v="timeline" style="--sc:var(--ac2)"><span class="icon">🕰</span><b>Timeline</b><span class="mu small">History in order</span></a>
+    <a class="tile sec" href="#" data-v="maps" style="--sc:var(--ac2)"><span class="icon">🗺</span><b>Maps</b><span class="mu small">${(w.maps || []).length} map${(w.maps || []).length === 1 ? '' : 's'}</span></a></div>
+  ${w.entries.length ? `<div class="cols2">
+    <div class="card"><h3>📌 Pinned</h3>${pinned.length ? listOf(w, pinned) : '<p class="mu small">Tap the 📌 on any entry to keep it here: the ones you use all the time.</p>'}</div>
+    ${reader() ? `<div class="card"><h3>🕒 Recently changed</h3>${listOf(w, recent)}</div>` : `<div class="card"><h3>✍️ Still to write <span class="mu small">${todo.length}</span></h3>
+      ${todo.length ? `<div class="list">${todo.slice(0, 8).map(x => `<a class="li miss" href="#" data-new="${esc(x.title)}"><span class="ic">✍️</span><span class="nm">${esc(x.title)}</span><span class="ty">mentioned ${x.from.length}×</span></a>`).join('')}</div>${todo.length > 8 ? `<a class="small lk" href="#" data-v="todo">See all ${todo.length} →</a>` : ''}` : '<p class="mu small">Every link has an entry.</p>'}
+      ${blank ? `<p class="small" style="margin:8px 0 0"><a class="lk" href="#" data-blank="1">${blank} entr${blank === 1 ? 'y has' : 'ies have'} nothing written yet →</a></p>` : ''}</div>`}
+  </div>
+  ${reader() ? '' : `<div class="card"><h3>🕒 Recently changed</h3>${listOf(w, recent)}</div>`}`
+    : `<div class="card"><p class="mu">${reader() ? "Your DM hasn't revealed anything yet." : 'Nothing written yet. Tap “+ New entry” to start your world, or the ⚙ to name it and shape its sections.'}</p></div>`}`;
   bindRows(app);
-  app.querySelectorAll('[data-sec]').forEach(b => { b.onclick = () => go('section', { sec: b.dataset.sec, type: '' }); });
-  const n = $('#newE'); if (n) n.onclick = () => go('edit', { id: '' });
-  $('#tl').onclick = () => go('timeline');
-  $('#mp').onclick = () => go('maps');
+  const b = app.querySelector('[data-blank]'); if (b) b.onclick = ev => { ev.preventDefault(); Object.assign(ui, { fb: true, ft: '', fs: '' }); go('search', { q: '' }); };
 }
-function bindRows(app) {
-  app.querySelectorAll('[data-map]').forEach(b => { b.onclick = e => { e.preventDefault(); go('map', { map: b.dataset.map, pin: b.dataset.pin || '' }); }; });
-  app.querySelectorAll('[data-go]').forEach(b => { b.onclick = e => { e.preventDefault(); go('entry', { id: b.dataset.go }); }; });
-  app.querySelectorAll('[data-new]').forEach(b => { b.onclick = e => { e.preventDefault(); go('edit', { id: '', newTitle: b.dataset.new }); }; });
+function bindRows(root) {
+  const nav = (sel, fn) => root.querySelectorAll(sel).forEach(b => { b.onclick = e => { e.preventDefault(); fn(b); }; });
+  nav('[data-map]', b => go('map', { map: b.dataset.map, pin: b.dataset.pin || '' }));
+  nav('[data-go]', b => go('entry', { id: b.dataset.go }));
+  nav('[data-new]', b => go('edit', { id: '', newTitle: b.dataset.new }));
+  nav('[data-sec]', b => go('section', { sec: b.dataset.sec }));
+  nav('[data-v]', b => go(b.dataset.v));
+  nav('[data-newe]', () => go('edit', { id: '', newType: ui.view === 'section' ? (view().sections.find(s => s.id === ui.sec)?.types?.[0]?.id || '') : '' }));
 }
 function sectionView(app, w) {
   const s = w.sections.find(x => x.id === ui.sec); if (!s) return go('home');
-  const types = s.types || [], ids = new Set(types.map(t => t.id));
-  const es = w.entries.filter(e => ids.has(e.type) && (!ui.type || e.type === ui.type)).sort((a, b) => a.title.localeCompare(b.title));
-  app.innerHTML = `<div class="card"><div class="row"><h2 class="grow">${esc(s.icon || '')} ${esc(s.name)}</h2>${reader() ? '' : '<button class="pri" id="newE">+ New entry</button>'}</div>
-    <div class="row chips"><button class="sm" data-t="" aria-pressed="${!ui.type}">All</button>${types.map(t => `<button class="sm" data-t="${t.id}" aria-pressed="${ui.type === t.id}">${t.icon ? `${esc(t.icon)} ` : ''}${esc(t.name)}</button>`).join('')}</div></div>
-    <div class="card"><div class="elist">${es.map(e => row(w, e)).join('') || `<p class="mu">${reader() ? 'Nothing here yet.' : 'Nothing here yet.'}</p>`}</div></div>`;
+  const mode = local('lore-view', 'list') === 'cards' ? 'cards' : 'list', fold = local('lore-fold', {});
+  const groups = (s.types || []).map(t => ({ t, es: w.entries.filter(e => e.type === t.id).sort(byTitleSort) })).filter(g => g.es.length || !reader());
+  const body = groups.map(({ t, es }) => {
+    const k = `${s.id}:${t.id}`;
+    let inner;
+    if (mode === 'list' && es.length > 20) {
+      const first = e => { const c = (e.title.replace(/^the\s+/i, '')[0] || '#').toUpperCase(); return /[A-Z]/.test(c) ? c : '#'; };
+      const letters = [...new Set(es.map(first))].sort();
+      inner = `<div class="az">${'#ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').filter(L => L !== '#' || letters.includes('#')).map(L => (letters.includes(L) ? `<a href="#" data-jump="L-${t.id}-${L}">${L}</a>` : `<span>${L}</span>`)).join('')}</div>`
+        + letters.map(L => `<div class="letter" id="L-${t.id}-${L}">${L}</div>${listOf(w, es.filter(e => first(e) === L).sort((a, b) => nat(a.title.replace(/^the\s+/i, ''), b.title.replace(/^the\s+/i, ''))))}`).join('');
+    } else inner = es.length ? listOf(w, es, mode) : `<p class="mu small" style="padding:0 8px">None yet.${reader() ? '' : ` <a class="lk" href="#" data-newt="${t.id}">Write one</a>`}</p>`;
+    return `<details class="grp" data-fold="${k}" ${fold[k] === false ? '' : 'open'}><summary>${esc(t.icon || '')} ${esc(t.name)} <span class="n">${es.length}</span></summary><div class="in">${inner}</div></details>`;
+  }).join('');
+  app.innerHTML = `${crumbs([['Home', 'data-v="home"'], [s.name]])}
+    <div class="sechead" style="--sc:${secColor(w, s)}"><h2>${esc(s.icon || '')} ${esc(s.name)}</h2>
+      <div class="seg" role="group" aria-label="Show as"><button data-mode="list" aria-pressed="${mode === 'list'}">☰ List</button><button data-mode="cards" aria-pressed="${mode === 'cards'}">▦ Cards</button></div>
+      <button class="sm" data-allfold="1">Fold all</button><button class="sm" data-allfold="0">Open all</button>${reader() ? '' : '<button class="pri sm" data-newe="1">+ New entry</button>'}</div>
+    ${body || '<div class="card"><p class="mu">Nothing here yet.</p></div>'}`;
   bindRows(app);
-  app.querySelectorAll('[data-t]').forEach(b => { b.onclick = () => { ui.type = b.dataset.t; render(); }; });
-  const n = $('#newE'); if (n) n.onclick = () => go('edit', { id: '', newType: ui.type || types[0]?.id || '' });
+  app.querySelectorAll('[data-mode]').forEach(b => { b.onclick = () => { setLocal('lore-view', b.dataset.mode); render(); }; });
+  app.querySelectorAll('[data-allfold]').forEach(b => { b.onclick = () => { const f = local('lore-fold', {}); app.querySelectorAll('details.grp').forEach(d => { d.open = b.dataset.allfold === '0'; f[d.dataset.fold] = d.open; }); setLocal('lore-fold', f); }; });
+  app.querySelectorAll('details.grp').forEach(d => d.addEventListener('toggle', () => { const f = local('lore-fold', {}); f[d.dataset.fold] = d.open; setLocal('lore-fold', f); }));
+  app.querySelectorAll('[data-jump]').forEach(a => { a.onclick = ev => { ev.preventDefault(); document.getElementById(a.dataset.jump)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }; });
+  app.querySelectorAll('[data-newt]').forEach(a => { a.onclick = ev => { ev.preventDefault(); go('edit', { id: '', newType: a.dataset.newt }); }; });
 }
 function entryView(app, w) {
-  const e = entry(ui.id), link = linker(w), t = M.typeOf(w, e.type);
+  const e = entry(ui.id), link = linker(w), t = M.typeOf(w, e.type), s = M.sectionOf(w, e);
   const facts = (e.facts || []).filter(f => String(f.v || '').trim() && (!reader() || !f.hidden));
   const backs = w.entries.filter(x => x.id !== e.id && [x.body, ...(x.facts || []).map(f => f.v)].some(txt => M.linksIn(txt).includes(e.title.toLowerCase())));
-  app.innerHTML = `
-  <article class="card entry">
+  const anc = IX.ancestors(e), pi = IX.parent.get(e.id), kids = IX.kids.get(e.id) || [];
+  const kidTypes = [...new Set(kids.map(k => k.type))];
+  const onMaps = (w.maps || []).filter(m => (m.pins || []).some(p => p.entry === e.id));
+  const pinned = pins().includes(e.id);
+  app.innerHTML = `${crumbs([['Home', 'data-v="home"'], ...(s ? [[s.name, `data-sec="${s.id}"`]] : []), ...anc.map(a => [a.title, `data-go="${a.id}"`]), [e.title]])}
+  <article class="card entry" style="border-top:4px solid ${s ? secColor(w, s) : 'var(--bd)'}">
     ${e.img?.id ? `<div class="hero" title="Tap to see it full size">${pic(e.img, 1600)}</div>` : ''}
-    <div class="row"><div class="grow"><h2>${esc(e.title)}</h2><span class="mu">${esc(M.iconOf(w, e))} ${esc(t?.name || 'Entry')}${t ? ` · ${esc(t.section.name)}` : ''}</span>${M.hasDate(e.date) ? `<div class="when">🕰 ${esc(M.dateText(w, e.date))}${M.hasDate(e.dateEnd) ? ` – ${esc(M.dateText(w, e.dateEnd))}` : ''}</div>` : ''}</div>
-      ${reader() ? '' : `<button id="reveal" class="${e.revealed ? 'ok' : ''}" aria-pressed="${!!e.revealed}">${e.revealed ? '👁 Players can see this' : '🔒 Hidden from players'}</button><button id="edit">Edit</button>`}</div>
+    <div class="etitle"><div class="grow"><h2>${esc(e.title)}</h2><span class="mu">${esc(M.iconOf(w, e))} ${esc(t?.name || 'Entry')}${t ? ` · ${esc(t.section.name)}` : ''}</span>${M.hasDate(e.date) ? `<div class="when">🕰 ${esc(M.dateText(w, e.date))}${M.hasDate(e.dateEnd) ? ` – ${esc(M.dateText(w, e.dateEnd))}` : ''}</div>` : ''}</div>
+      <button class="pinbtn" id="pinme" aria-pressed="${pinned}" title="${pinned ? 'Unpin it from the home page' : 'Pin it to the home page'}" aria-label="${pinned ? 'Unpin' : 'Pin to the home page'}">📌</button></div>
+    ${reader() ? '' : `<div class="row ebtns"><button id="reveal" class="${e.revealed ? 'ok' : ''}" aria-pressed="${!!e.revealed}">${e.revealed ? '👁 Players can see this' : '🔒 Hidden from players'}</button><button id="edit">Edit</button></div>`}
+    ${pi || !reader() ? `<div class="partof">Part of: ${pi ? `<a class="lk${!reader() && !pi.p.revealed ? ' hid' : ''}" href="#" data-go="${pi.p.id}">${esc(pi.p.title)}</a>${!reader() && pi.guessed ? ` <span class="guess">(guessed from its ${esc(pi.why)})</span>` : ''}` : '<span class="mu">nothing</span>'}
+      ${reader() ? '' : '<button class="link" id="partof">Change</button>'}</div>` : ''}
     ${e.summary ? `<p class="lead">${esc(e.summary)}</p>` : ''}
-    ${facts.length ? `<dl class="facts">${facts.map(f => `<dt>${esc(f.k)}${f.hidden ? ' <span title="Only you see this">🔒</span>' : ''}</dt><dd>${M.render(f.v, link)}</dd>`).join('')}</dl>` : ''}
+    ${facts.length ? `<dl class="facts">${facts.map(f => `<div><dt>${esc(f.k)}${f.hidden ? ' <span title="Only you see this">🔒</span>' : ''}</dt><dd>${M.render(f.v, link)}</dd></div>`).join('')}</dl>` : ''}
     <div class="body">${M.render(e.body, link, { secrets: !reader() }) || (reader() ? '' : '<p class="mu">Nothing written yet. Tap Edit to write about it.</p>')}</div>
-    ${(w.maps || []).filter(m => (m.pins || []).some(p => p.entry === e.id)).length ? `<div class="backs"><h3>On the map</h3><div class="row">${w.maps.filter(m => (m.pins || []).some(p => p.entry === e.id)).map(m => `<a class="lk" data-map="${m.id}" data-pin="${m.pins.find(p => p.entry === e.id).id}">🗺 ${esc(m.title)}</a>`).join('')}</div></div>` : ''}
-    ${backs.length ? `<div class="backs"><h3>Mentioned in</h3><div class="row">${backs.map(x => `<a class="lk${!reader() && !x.revealed ? ' hid' : ''}" data-go="${x.id}">${esc(x.title)}</a>`).join('')}</div></div>` : ''}
   </article>
+  ${kids.length ? `<div class="card"><h3>In ${esc(e.title)} <span class="mu small">${kids.length}</span></h3>${kidTypes.map(ty => `<p class="mu small" style="margin:6px 0 2px">${esc(typeName(w, ty))}</p>${listOf(w, kids.filter(k => k.type === ty))}`).join('')}</div>` : ''}
+  ${onMaps.length ? `<div class="card"><h3>On the map</h3><div class="chips">${onMaps.map(m => `<a class="chip" href="#" data-map="${m.id}" data-pin="${m.pins.find(p => p.entry === e.id).id}">🗺 ${esc(m.title)}</a>`).join('')}</div></div>` : ''}
+  ${backs.length ? `<div class="card"><h3>Mentioned in</h3><div class="chips">${backs.map(x => `<a class="chip${!reader() && !x.revealed ? ' hid' : ''}" href="#" data-go="${x.id}">${esc(M.iconOf(w, x))} ${esc(x.title)}</a>`).join('')}</div></div>` : ''}
   ${reader() ? '' : `<div class="card"><button class="bad" id="del">Delete this entry</button></div>`}`;
   bindRows(app);
+  $('#pinme').onclick = () => togglePin(e.id);
   if (reader()) return;
   $('#reveal').onclick = () => { const x = W.entries.find(y => y.id === e.id); x.revealed = !x.revealed; save(); render(); toast(x.revealed ? `${x.title} is now visible to your players.` : `${x.title} is hidden from your players again.`); };
   $('#edit').onclick = () => go('edit', { id: e.id });
+  $('#partof').onclick = () => pickParent(e, v => { const x = W.entries.find(y => y.id === e.id); if (v === undefined) delete x.parent; else x.parent = v; save(); render(); });
   $('#del').onclick = async () => {
     if (!confirm(`Delete ${e.title}? Links to it from other entries stay, and show as "not written yet".`)) return;
-    const x = W.entries.find(y => y.id === e.id); W.entries = W.entries.filter(y => y.id !== e.id); await save(); trashPicture(x?.img);
+    const x = W.entries.find(y => y.id === e.id); W.entries = W.entries.filter(y => y.id !== e.id);
+    for (const y of W.entries) if (y.parent === e.id) delete y.parent; // what was in it goes back to guessing
+    if (W.settings.pins) W.settings.pins = W.settings.pins.filter(id => id !== e.id);
+    await save(); trashPicture(x?.img);
     toast('Deleted.'); go('home');
   };
+}
+// Choose what an entry is part of. done(id), done('') for nothing, done(undefined) to go back to the guess.
+function pickParent(e, done) {
+  const X = indexWorld(W), below = X.byId.has(e.id) ? X.below(e) : new Set(), g = X.guess(e);
+  modal(`<h2>What is ${esc(e.title || 'this')} part of?</h2><p class="mu small" style="margin:0 0 8px">A town in its region, a layer in its plane, a temple in its city. It shows inside that entry, and under it in the list.</p>
+    <input id="ppq" type="search" placeholder="Search…" autocomplete="off"><div class="list" id="ppl" style="max-height:46vh;overflow:auto;margin-top:8px"></div>
+    <div class="row" style="margin-top:10px"><button class="sm" data-to="">Not part of anything</button>${g ? `<button class="sm" data-to="guess">Use the guess (${esc(g.p.title)})</button>` : ''}<span class="grow"></span><button class="sm" id="ppx">Cancel</button></div>`, m => {
+    const list = () => {
+      const q = $('#ppq', m).value.trim();
+      const es = (q ? M.search(W.entries, q) : [...W.entries].sort(byTitleSort)).filter(x => x.id !== e.id && !below.has(x.id)).slice(0, 60);
+      $('#ppl', m).innerHTML = es.map(x => `<a class="li" href="#" data-to="${x.id}"><span class="ic">${esc(M.iconOf(W, x))}</span><span class="nm">${esc(x.title)}</span><span class="ty">${esc(typeName(W, x.type))}</span></a>`).join('') || '<p class="mu">Nothing matches.</p>';
+      m.querySelectorAll('#ppl [data-to]').forEach(b => { b.onclick = ev => { ev.preventDefault(); closeModal(); done(b.dataset.to); }; });
+    };
+    m.querySelectorAll('.row [data-to]').forEach(b => { b.onclick = () => { closeModal(); done(b.dataset.to === 'guess' ? undefined : ''); }; });
+    $('#ppx', m).onclick = closeModal;
+    $('#ppq', m).oninput = list; list(); $('#ppq', m).focus();
+  });
+}
+function searchView(app, w) {
+  const q = ui.q.trim(), ty = ui.ft || '', sh = reader() ? '' : ui.fs || '', blank = !reader() && !!ui.fb;
+  let es = q ? M.search(w.entries, q) : [...w.entries].sort(byTitleSort);
+  if (ty) es = es.filter(e => e.type === ty);
+  if (sh === 'shown') es = es.filter(e => e.revealed); else if (sh === 'hidden') es = es.filter(e => !e.revealed);
+  if (blank) es = es.filter(unwritten);
+  app.innerHTML = `${crumbs([['Home', 'data-v="home"'], ['Search']])}<h2>${q ? `“${esc(q)}”` : 'Everything'}</h2>
+    <div class="filters"><select id="fty" aria-label="Type"><option value="">Every type</option>${w.sections.map(s => `<optgroup label="${esc(s.name)}">${(s.types || []).map(t => `<option value="${t.id}" ${ty === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</optgroup>`).join('')}</select>
+      ${reader() ? '' : `<select id="fsh" aria-label="Shown or hidden"><option value="">Shown or hidden</option><option value="shown" ${sh === 'shown' ? 'selected' : ''}>Players can see</option><option value="hidden" ${sh === 'hidden' ? 'selected' : ''}>Hidden from players</option></select>
+      <label class="chk small"><input type="checkbox" id="fbl" ${blank ? 'checked' : ''}> Nothing written yet</label>`}
+      <span class="mu small">${es.length} found</span></div>
+    <div class="card">${es.length ? listOf(w, es) : '<p class="mu">Nothing matches.</p>'}</div>`;
+  bindRows(app);
+  $('#fty').onchange = ev => { ui.ft = ev.target.value; render(); };
+  if (reader()) return;
+  $('#fsh').onchange = ev => { ui.fs = ev.target.value; render(); };
+  $('#fbl').onchange = ev => { ui.fb = ev.target.checked; render(); };
+}
+function todoView(app, w) {
+  const todo = missing(w);
+  app.innerHTML = `${crumbs([['Home', 'data-v="home"'], ['Still to write']])}<h2>✍️ Still to write</h2>
+    <p class="mu">Names you've linked to that don't have an entry yet, most mentioned first. Tap one to write it.</p>
+    <div class="card"><div class="list">${todo.map(x => `<div class="li miss"><span class="ic">✍️</span><a class="nm lk miss" href="#" data-new="${esc(x.title)}">${esc(x.title)}</a><span class="sm">in ${x.from.slice(0, 4).map(f => `<a class="lk" href="#" data-go="${f.id}">${esc(f.title)}</a>`).join(', ')}${x.from.length > 4 ? ` and ${x.from.length - 4} more` : ''}</span></div>`).join('') || '<p class="mu">Every link has an entry.</p>'}</div></div>`;
+  bindRows(app);
 }
 
 function editView(app) {
@@ -285,6 +490,7 @@ function editView(app) {
     app.innerHTML = `<div class="card edit"><h2>${was ? 'Edit' : 'New entry'}</h2>
       <label>Title</label><input id="et" value="${esc(e.title)}" placeholder="What is it called?">
       <label>Type</label><select id="ety">${W.sections.map(s => `<optgroup label="${esc(s.name)}">${(s.types || []).map(x => `<option value="${x.id}" ${x.id === e.type ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>`).join('')}</select>
+      <label>Part of</label><div class="row"><span class="grow" id="epo"></span><button class="sm" id="epc">Choose</button></div>
       <label>Picture</label><div class="row">${e.img?.id ? pic(e.img, 400, 'thumb big') : ''}<label class="filebtn">${e.img?.id ? 'Change picture' : 'Add a picture'}<input type="file" id="ei" accept="image/*" hidden></label>${e.img?.id ? '<button class="sm" id="erm">Remove</button>' : ''}<span class="mu small" id="eis"></span></div>
       <label>When (puts it on the Timeline; leave the era empty for no date)</label>${dateFields('ed', e.date)}
       <details ${M.hasDate(e.dateEnd) ? 'open' : ''}><summary class="mu small">It lasted a while: add an end date</summary>${dateFields('ee', e.dateEnd)}</details>
@@ -305,6 +511,12 @@ function editView(app) {
       e.date = readDate('ed', app); e.dateEnd = readDate('ee', app);
     };
     $('#ety').onchange = () => { keep(); e.type = $('#ety').value; draw(); };
+    const po = () => {
+      const X = indexWorld(W), g = e.parent == null ? X.guess(e) : null, p = e.parent ? X.byId.get(e.parent) : null;
+      $('#epo').innerHTML = p ? esc(p.title) : g ? `${esc(g.p.title)} <span class="guess">(guessed from its ${esc(g.why)})</span>` : '<span class="mu">Nothing</span>';
+    };
+    po(); app.querySelectorAll('[data-fv]').forEach(i => i.addEventListener('change', () => { if (e.parent == null) { keep(); po(); } }));
+    $('#epc').onclick = () => { keep(); pickParent(e, v => { if (v === undefined) delete e.parent; else e.parent = v; po(); }); };
     const move = (i, d) => { keep(); const j = i + d; if (j < 0 || j >= e.facts.length) return; [e.facts[i], e.facts[j]] = [e.facts[j], e.facts[i]]; draw(); app.querySelector(`[data-f${d < 0 ? 'up' : 'dn'}="${j}"]`)?.focus(); };
     app.querySelectorAll('[data-fup]').forEach(b => { b.onclick = () => move(+b.dataset.fup, -1); });
     app.querySelectorAll('[data-fdn]').forEach(b => { b.onclick = () => move(+b.dataset.fdn, 1); });
@@ -570,11 +782,26 @@ function settingsView(app) {
 
 /* ---------- start ---------- */
 $('#back').onclick = () => {
-  if (ui.view === 'entry') { const e = entry(ui.id); const s = e && M.sectionOf(view(), e); return s ? go('section', { sec: s.id, type: '' }) : go('home'); }
+  if (ui.view === 'entry') { const e = entry(ui.id), p = e && IX.parent.get(e.id)?.p, s = e && M.sectionOf(view(), e); return p ? go('entry', { id: p.id }) : s ? go('section', { sec: s.id }) : go('home'); }
   if (ui.view === 'edit' && ui.id) return go('entry', { id: ui.id });
   if (ui.view === 'map') { const up = (view().maps || []).find(m => (m.pins || []).some(p => p.map === ui.map)); return up ? go('map', { map: up.id, pin: '' }) : go('maps'); }
   go('home');
 };
+// The top bar: search from anywhere, the list of everything (on phones it slides in), and Lore's name goes home
+$('#q').addEventListener('input', () => { ui.q = $('#q').value; if (ui.view !== 'search') { Object.assign(ui, { ft: '', fs: '', fb: false }); go('search'); } else render(); });
+$('#q').addEventListener('keydown', ev => { if (ev.key === 'Escape') { $('#q').value = ''; ui.q = ''; $('#q').blur(); go('home'); } });
+$('#title').onclick = ev => { ev.preventDefault(); go('home'); };
+$('#menu').onclick = () => { const on = !document.body.classList.contains('drawer'); document.body.classList.toggle('drawer', on); $('#scrim').hidden = !on; $('#menu').setAttribute('aria-expanded', String(on)); };
+$('#scrim').onclick = closeDrawer;
+// Part of links and pins tried in the look-only preview come along, once, on the device they were set on
+function adoptPreview() {
+  const o = local('lore-preview-v1', null); if (!o || W.settings.pvAdopted) return;
+  let n = 0;
+  for (const [id, p] of Object.entries(o.parents || {})) { const e = W.entries.find(x => x.id === id); if (e && e.parent == null && (p === '' || W.entries.some(x => x.id === p))) { e.parent = p; n++; } }
+  const ps = (o.pins || []).filter(id => W.entries.some(e => e.id === id) && !(W.settings.pins || []).includes(id));
+  W.settings.pins = [...(W.settings.pins || []), ...ps]; W.settings.pvAdopted = 1;
+  save(); if (n || ps.length) toast(`Brought over from the preview: ${n} Part of link${n === 1 ? '' : 's'} and ${ps.length} pin${ps.length === 1 ? '' : 's'}.`);
+}
 $('#settingsBtn').onclick = () => { ui.preview = false; go('settings'); };
 $('#previewBtn').onclick = () => { ui.preview = !ui.preview; if (ui.view === 'entry' && ui.preview && !W.entries.find(e => e.id === ui.id)?.revealed) ui.view = 'home'; render(); };
 (async () => {
@@ -582,6 +809,7 @@ $('#previewBtn').onclick = () => { ui.preview = !ui.preview; if (ui.view === 'en
   if (st) W = normalize(st);
   await coreReady;
   if (isPlayer()) return startPlayer();
+  adoptPreview();
   render();
   if (core?.signedIn?.(core.SCOPES.appdata, { app: 'lore' }) || core?.staysSignedIn?.()) sync(false);
   publishSoon();
