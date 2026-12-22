@@ -382,7 +382,7 @@ function sectionView(app, w) {
       inner = `<div class="az">${'#ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').filter(L => L !== '#' || letters.includes('#')).map(L => (letters.includes(L) ? `<a href="#" data-jump="L-${t.id}-${L}">${L}</a>` : `<span>${L}</span>`)).join('')}</div>`
         + letters.map(L => `<div class="letter" id="L-${t.id}-${L}">${L}</div>${listOf(w, es.filter(e => first(e) === L).sort((a, b) => nat(a.title.replace(/^the\s+/i, ''), b.title.replace(/^the\s+/i, ''))))}`).join('');
     } else inner = es.length ? listOf(w, es, mode) : `<p class="mu small" style="padding:0 8px">None yet.${reader() ? '' : ` <a class="lk" href="#" data-newt="${t.id}">Write one</a>`}</p>`;
-    return `<details class="grp" data-fold="${k}" ${fold[k] === false ? '' : 'open'}><summary>${esc(t.icon || '')} ${esc(t.name)} <span class="n">${es.length}</span></summary><div class="in">${inner}</div></details>`;
+    return `<details class="grp" data-fold="${k}" ${fold[k] === false ? '' : 'open'}><summary>${esc(t.icon || '')} ${esc(t.name)} <span class="n">${es.length}</span>${reader() ? '' : `<button class="sm addt" data-newt="${t.id}" title="New ${esc(t.name)}" aria-label="New ${esc(t.name)}">+</button>`}</summary><div class="in">${inner}</div></details>`;
   }).join('');
   app.innerHTML = `${crumbs([['Home', 'data-v="home"'], [s.name]])}
     <div class="sechead" style="--sc:${secColor(w, s)}"><h2>${esc(s.icon || '')} ${esc(s.name)}</h2>
@@ -495,7 +495,7 @@ function editView(app) {
       <label>When (puts it on the Timeline; leave the era empty for no date)</label>${dateFields('ed', e.date)}
       <details ${M.hasDate(e.dateEnd) ? 'open' : ''}><summary class="mu small">It lasted a while: add an end date</summary>${dateFields('ee', e.dateEnd)}</details>
       <label>Summary (a line or two)</label><textarea id="es" rows="2" placeholder="The one thing everyone knows about it">${esc(e.summary)}</textarea>
-      <label>Facts</label><div class="factedit">${facts.map((f, i) => `<input class="fk" data-fk="${i}" value="${esc(f.k)}" ${fields.includes(f.k) ? 'readonly' : ''}><input data-fv="${i}" value="${esc(f.v)}"><label class="lock" title="Secret: only you see this fact"><input type="checkbox" data-fh="${i}" ${f.hidden ? 'checked' : ''}> 🔒</label><span class="fmove"><button type="button" class="sm" data-fup="${i}" ${i ? '' : 'disabled'} aria-label="Move ${esc(f.k)} up">↑</button><button type="button" class="sm" data-fdn="${i}" ${i < facts.length - 1 ? '' : 'disabled'} aria-label="Move ${esc(f.k)} down">↓</button></span>`).join('')}</div>
+      <label>Facts</label><div class="factedit">${facts.map((f, i) => `<input class="fk" data-fk="${i}" value="${esc(f.k)}" ${fields.includes(f.k) ? 'readonly' : ''}><input data-fv="${i}" value="${esc(f.v)}"><label class="lock" title="Secret: only you see this fact"><input type="checkbox" data-fh="${i}" ${f.hidden ? 'checked' : ''}> 🔒</label><span class="fmove"><button type="button" class="sm" data-fup="${i}" ${i ? '' : 'disabled'} aria-label="Move ${esc(f.k)} up">↑</button><button type="button" class="sm" data-fdn="${i}" ${i < facts.length - 1 ? '' : 'disabled'} aria-label="Move ${esc(f.k)} down">↓</button>${fields.includes(f.k) ? '<span class="fx"></span>' : `<button type="button" class="sm" data-fdel="${i}" aria-label="Remove ${esc(f.k || 'this fact')}" title="Remove this fact">✕</button>`}</span>`).join('')}</div>
       <button class="sm" id="addf">+ Add a fact</button>
       <label>Write about it</label>
       <div class="row tools"><button class="sm" data-w="b"><b>B</b></button><button class="sm" data-w="i"><i>I</i></button><button class="sm" data-w="h">Heading</button><button class="sm" data-w="l">• List</button><button class="sm" data-w="link">🔗 Link an entry</button><button class="sm" data-w="secret">🔒 Secret part</button></div>
@@ -510,7 +510,12 @@ function editView(app) {
       app.querySelectorAll('[data-fh]').forEach(i => { e.facts[i.dataset.fh].hidden = i.checked; });
       e.date = readDate('ed', app); e.dateEnd = readDate('ee', app);
     };
-    $('#ety').onchange = () => { keep(); e.type = $('#ety').value; draw(); };
+    $('#ety').onchange = () => {
+      keep(); e.type = $('#ety').value;
+      const now = M.typeOf(W, e.type)?.fields || [];
+      e.facts = e.facts.filter(f => String(f.v || '').trim() || now.includes(f.k));
+      draw();
+    };
     const po = () => {
       const X = indexWorld(W), g = e.parent == null ? X.guess(e) : null, p = e.parent ? X.byId.get(e.parent) : null;
       $('#epo').innerHTML = p ? esc(p.title) : g ? `${esc(g.p.title)} <span class="guess">(guessed from its ${esc(g.why)})</span>` : '<span class="mu">Nothing</span>';
@@ -520,6 +525,7 @@ function editView(app) {
     const move = (i, d) => { keep(); const j = i + d; if (j < 0 || j >= e.facts.length) return; [e.facts[i], e.facts[j]] = [e.facts[j], e.facts[i]]; draw(); app.querySelector(`[data-f${d < 0 ? 'up' : 'dn'}="${j}"]`)?.focus(); };
     app.querySelectorAll('[data-fup]').forEach(b => { b.onclick = () => move(+b.dataset.fup, -1); });
     app.querySelectorAll('[data-fdn]').forEach(b => { b.onclick = () => move(+b.dataset.fdn, 1); });
+    app.querySelectorAll('[data-fdel]').forEach(b => { b.onclick = () => { keep(); e.facts.splice(+b.dataset.fdel, 1); draw(); }; });
     $('#addf').onclick = () => { keep(); const k = prompt('Name of the fact (for example: Founded)'); if (k?.trim()) e.facts.push({ k: k.trim(), v: '', hidden: false }); draw(); };
     $('#ei').onchange = async ev => {
       const f = ev.target.files[0]; if (!f) return; keep();
