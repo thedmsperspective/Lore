@@ -148,16 +148,17 @@ function icon(v, color) {
 const pic = (img, w, cls = '') => (img?.id ? `<img class="${cls}" src="${M.imgUrl(img, w)}" alt="" loading="lazy" onerror="this.onerror=null;this.src='${M.imgUrl2(img)}'">` : '');
 
 /* ---------- the table: players see what's revealed, live ---------- */
-let pubT = null, published = null;
+let pubT = null, published = null, pubFailed = false;
 function publishSoon() { clearTimeout(pubT); pubT = setTimeout(publish, 800); }
 async function publish() {
   if (!amDm()) return;
   try {
     const T = await core.tables(), tid = core.currentTable().id, t = await tablePass();
-    const meta = pubMeta();
-    const next = Object.fromEntries(W.entries.filter(e => e.revealed).map(e => [e.id, pubEntry(e)]));
-    const nextEv = Object.fromEntries((W.events || []).filter(x => x.revealed).map(x => [x.id, M.playerEvent(x)]));
-    const nextMp = pubMaps();
+    const plain = x => JSON.parse(JSON.stringify(x));
+    const meta = plain(pubMeta());
+    const next = plain(Object.fromEntries(W.entries.filter(e => e.revealed).map(e => [e.id, pubEntry(e)])));
+    const nextEv = plain(Object.fromEntries((W.events || []).filter(x => x.revealed).map(x => [x.id, M.playerEvent(x)])));
+    const nextMp = plain(pubMaps());
     if (!published) { await T.setLore(t, tid, { meta, e: next, ev: nextEv, maps: nextMp }); }
     else {
       const patch = {};
@@ -170,7 +171,13 @@ async function publish() {
     }
     const strs = o => Object.fromEntries(Object.entries(o).map(([id, x]) => [id, JSON.stringify(x)]));
     published = { meta: JSON.stringify(meta), e: strs(next), ev: strs(nextEv), maps: strs(nextMp) };
-  } catch (e) { console.warn('publish lore', e); }
+    if (pubFailed) { pubFailed = false; toast('Your players are up to date again.'); }
+  } catch (e) {
+    console.warn('publish lore', e);
+    // say so (once) instead of failing quietly, and try again in a minute
+    if (!pubFailed) toast("Couldn't send your lore to your players. Trying again in a minute.");
+    pubFailed = true; clearTimeout(pubT); pubT = setTimeout(publish, 60000);
+  }
 }
 let stopWatch = null;
 async function startPlayer() {
@@ -701,7 +708,7 @@ function readDate(p, root) {
   if (!v('era') || !v('era').value || v('year').value.trim() === '') return null;
   const months = W.calendar?.months || [];
   let month = v('month').value.trim(); month = month === '' ? '' : months.length ? Number(month) : Math.max(0, Number(month) - 1);
-  return { era: v('era').value, year: Number(v('year').value) || 0, month, day: month === '' ? '' : (Number(v('day').value) || ''), approx: v('approx').checked || undefined };
+  return { era: v('era').value, year: Number(v('year').value) || 0, month, day: month === '' ? '' : (Number(v('day').value) || ''), ...(v('approx').checked ? { approx: true } : {}) };
 }
 function timelineView(app, w) {
   const items = M.timeline(w), link = linker(w);
